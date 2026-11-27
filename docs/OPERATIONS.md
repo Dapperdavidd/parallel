@@ -149,12 +149,69 @@ boots happily and fails every write.
    the platform's restart-on-failure policy.
 6. Confirm `/health` reports 13 markets and the intended `keyBackend`, then
    wait for two keeper passes and confirm `/api/ready` and all source probes.
+   `npm run egress:check` on the host answers the source question in one go.
 7. Only after the cloud keeper is proven healthy, stop the laptop supervisor.
 
-The cloud service's different egress is also the first fix for EGP, GHS, KES,
-and PKR. Re-run `npm run sources:probe` on Northflank before adding venues. If the
-four markets still lack two live readings there, keep them paused and research
-an additional independent source; do not weaken the two-source rule.
+### The four paused markets are one blocked host
+
+Measured on 2026-11-27 with `npm run egress:check`:
+
+```
+9 of 13 markets could be priced from this machine.
+Would pause: USD/KES, USD/GHS, USD/EGP, USD/PKR
+Unreachable from here: www.okx.com
+```
+
+Every one of the thirteen markets' sources answers **except `okx_p2p`**, and
+OKX is the second source for exactly those four. Binance P2P answers for all
+four; one live source is below the floor of two, so they pause themselves.
+That is the index rule working correctly on bad inputs, not a defect.
+
+`www.okx.com` fails at TCP connect, not at parse — along with
+`api2.bybit.com`, `www.bitget.com` and `www.kucoin.com`. DNS resolves (they
+are Cloudflare-fronted); the connection never completes. That is an egress or
+geo block on this network and **nothing in this repository can change it**.
+
+So run this on a candidate host *before* paying for it:
+
+```bash
+npm run egress:check            # every market
+npm run egress:check -- USD/KES # one
+npm run egress:check -- --strict  # non-zero exit if a market would pause
+```
+
+It separates **blocked** (TCP never completes — try another host) from
+**broken** (the venue answers and the parse fails — the API changed, and it
+will fail anywhere). If the four come back green on the cloud host, moving
+the keeper fixes them and no new venue is needed.
+
+**Do not fix this with a rate aggregator.** CoinGecko, CoinMarketCap,
+exchangerate.host and the like return the *official* rate converted from USD,
+not a traded price. Measured the same day:
+
+| | CoinGecko | official | street |
+| --- | --- | --- | --- |
+| KES | 130.08 | 130.10 | 131.30 |
+| NGN | 1360.83 | 1365.96 | 1440.00 |
+
+Adding one as a street source would put the official rate inside the street
+median — it would have pulled the naira down about 5.5%, toward exactly the
+number this product exists to say is not the real one. `test/sources.test.ts`
+refuses those hosts, and refuses a market whose sources are all one operator.
+Do not weaken the two-source rule.
+
+### The deployed keeper requires a database
+
+`openStore()` refuses the local file store when `NODE_ENV=production` or
+`PARALLEL_ENV=production`, because the container image sets the former. Before
+that guard existed, a deployment missing `SUPABASE_URL` would have started
+cleanly, logged healthy passes, written the index into the container
+filesystem, lost it on every restart, and left the web app showing no prices —
+with nothing in either log to say why. The web half has refused this since
+§7.18; this half had not.
+
+`PARALLEL_ENV=development` runs a production build against local files on
+purpose.
 
 ## Backup and recovery
 
@@ -246,5 +303,6 @@ rather than the last.
 - Turnkey support is implemented, but its 25-signature free allowance is not a
   production plan. No account, import, credential, or policy exists; local-key
   mode is required until a paid KMS choice is explicitly approved.
-- Four markets (EGP, GHS, KES, PKR) must be re-probed from Northflank's egress;
+- Four markets (EGP, GHS, KES, PKR) are paused by one unreachable host,
+  `www.okx.com`. Re-probe from the cloud egress with `npm run egress:check`;
   they remain paused whenever fewer than two sources survive.
