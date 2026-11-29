@@ -1,0 +1,92 @@
+# The always-on half of Parallel: keeper + signer, one machine.
+#
+# The root Dockerfile runs `npm run cloud`, which is scripts/cloud-services.mjs
+# supervising two children — the signer (HTTP, holds the keys) and the keeper
+# (not HTTP, pushes oracle marks every two minutes). If either dies the
+# supervisor stops the other and exits, so the platform restarts a whole unit
+# rather than leaving a half-healthy one.
+#
+# Verified against https://docs.fly.io/reference/configuration.md on
+# 2026-11-29. `flyctl` is not installed on this machine, so run
+# `fly config validate` before the first deploy.
+
+# Globally unique across all of Fly, so this name may already be taken.
+app = "parallel-keeper"
+
+# Johannesburg. Chosen because the four paused markets are blocked by egress,
+# not by code, and the sources are African and South Asian P2P desks — see
+# OPERATIONS.md, "The four paused markets are one blocked host". Confirm the
+# region still exists before deploying: Fly has consolidated regions, and the
+# docs have lagged.
+#
+#   fly platform regions
+#
+# Fallbacks in preference order: ams (Amsterdam), sin (Singapore). Not a US
+# region — OKX refuses US addresses at the application layer, which would show
+# up as "broken" rather than "blocked" and waste a month's hosting to learn.
+primary_region = "jnb"
+
+# Shutdown. Fly's default is SIGINT with a 5-second timeout, and the keeper
+# finishes its current pass before exiting — measured at ~15 seconds. 30 gives
+# the graceful path room. Fly treats this as best-effort, which is fine: an
+# interrupted pass pushes nothing and the next pass is two minutes away.
+kill_signal = "SIGTERM"
+kill_timeout = 30
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  # Fly does not inject PORT the way some platforms do. cloud-services.mjs
+  # reads PORT, then PARALLEL_SIGNER_PORT, then falls back to 8787; this is
+  # the middle one, and it must match internal_port below.
+  PARALLEL_SIGNER_PORT = "8787"
+  # Loopback would make the health check unreachable from the Fly proxy.
+  PARALLEL_SIGNER_HOST = "0.0.0.0"
+
+[http_service]
+  internal_port = 8787
+  force_https = true
+
+  # The important lines in this file.
+  #
+  # `fly launch` generates auto_stop_machines = "stop", which suspends a
+  # machine the proxy sees no traffic for. The keeper serves no traffic — it
+  # reads price sources and pushes marks on a timer — so the default would
+  # stop it, leave /health answering on nothing, and silently freeze every
+  # mark on the exchange. "off" means the proxy never stops this machine.
+  #
+  # auto_start is off to match: the docs recommend enabling both or neither,
+  # and a request-driven wake-up is meaningless for a service nothing
+  # requests. Crashes are handled by [[restart]] below. A machine stopped by
+  # hand stays stopped on purpose — and nothing here pages anyone about it,
+  # so /health is the only detector. See the honest list in OPERATIONS.md.
+  auto_stop_machines = "off"
+  auto_start_machines = false
+
+  # /health belongs to the signer and reports the market count and which key
+  # backend is live. The keeper has no endpoint of its own; it fails by taking
+  # the supervisor down with it, which this check then sees.
+  [[http_service.checks]]
+    path = "/health"
+    method = "GET"
+    interval = "30s"
+    timeout = "5s"
+    # Boot is an RPC round trip plus thirteen market reads. 4 seconds was too
+    # tight for a cold Supabase; this is the same lesson as the readiness
+    # timeout.
+    grace_period = "30s"
+
+[[restart]]
+  policy = "always"
+  retries = 10
+
+[[vm]]
+  cpu_kind = "shared"
+  cpus = 1
+  # Two tsx processes, so two Node runtimes each with a TypeScript transform
+  # pipeline. The 256 MB machine is too small. This is an estimate, not a
+  # measurement — watch `fly metrics` for a day and scale down if it is idle,
+  # but edit this file to do it: `fly scale memory` is reset by the next
+  # deploy while [[vm]] is present.
+  memory = "1gb"

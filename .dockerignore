@@ -1,3 +1,8 @@
+# What must never leave this machine.
+#
+# `fly deploy` uploads the build context to a remote builder, so this file is a
+# security boundary and not only a size optimisation: anything not listed here
+# is handed to a third party even though the Dockerfile never COPYs it.
 .git
 .github
 .env
@@ -11,3 +16,10 @@ node_modules
 *.log
 DECISIONS.md
 HANDOFF.md
+
+# Cloned upstream repos kept for reading (99 MB), run artifacts, and extracted
+# design assets. The Dockerfile copies none of them; without these lines every
+# deploy uploads ~112 MB to reach a ~500 KB image.
+reference
+out
+design-assets

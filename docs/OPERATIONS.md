@@ -72,14 +72,20 @@ It needs the oracle authority keypair and, if you want history, the Supabase
 service role key. It does **not** need the web app, and the web app does not
 need it to serve — a stale index shows as stale rather than as an outage.
 
-The prepared cloud target is Northflank Sandbox. The root `Dockerfile` runs the keeper and signer
-as one always-on service through `npm run cloud`; `/health` belongs to the
-signer and is the deployment health check. If either child exits, the
-supervisor stops the other and exits so Northflank restarts the complete unit.
-Until that service has been created and its secrets injected, the laptop
-supervisor remains the live process. Northflank currently requires a payment
-card before creating even the free service, so live creation is blocked at the
-billing form until the owner explicitly approves a billing method.
+The cloud target is Fly. The root `Dockerfile` and `fly.toml` run the keeper
+and signer as one always-on machine through `npm run cloud`; `/health` belongs
+to the signer and is the deployment health check. If either child exits, the
+supervisor stops the other and exits so Fly restarts the complete unit. Until
+that machine exists and its secrets are set, the laptop supervisor remains the
+live process.
+
+Fly replaced Northflank, which blocked at card verification before a service
+could be created at all. Fly also needs a card — it is pay-as-you-go, about
+$2.19/month for the smallest always-on machine and single-digit dollars at the
+1 GB `fly.toml` asks for; check fly.io/pricing, because RAM prices rose on
+2026-10-01. The reason to prefer it is `fly ssh console`: the four paused
+markets are an egress question, and Fly is the one host that lets you answer it
+on the real machine before committing to a month of it.
 
 ### The signer
 
@@ -133,24 +139,67 @@ boots happily and fails every write.
 6. **A GitHub integration follows a repository by id, not by name.** After the
    repository swap, any deploy hook is still watching the old one.
 
-### Northflank keeper + signer
+### Fly keeper + signer
 
-1. Create one combined service in a Sandbox project from
-   `Dapperdavidd/parallel`; Northflank builds the root `Dockerfile`, which
-   starts `npm run cloud`.
-2. Set `SOLANA_RPC_URL`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`,
-   `PARALLEL_SIGNER_SECRET`, and `PARALLEL_ORACLE_AUTHORITY_SECRET`.
-3. During the managed-key migration, set the three `TURNKEY_*` credentials.
-   Until all liquidity keys are imported, use `PARALLEL_LIQUIDITY_SECRETS`
+`fly.toml` is committed and carries the reasoning for every value that is not a
+default. `flyctl` is not installed on this machine, so **nothing below has been
+run**: the configuration is verified against Fly's reference documentation, not
+against the CLI.
+
+**Do not run `fly launch`.** It rewrites `fly.toml`, and the file it generates
+sets `auto_stop_machines = "stop"` — which suspends a machine the proxy sees no
+traffic for. The keeper serves no traffic. That default would freeze every mark
+on the exchange while `/health` kept answering.
+
+0. **Install and validate.** `brew install flyctl`, `fly auth login`, then
+   `fly config validate` from the repository root. `fly apps create
+   parallel-keeper` creates the app without touching `fly.toml`; the name is
+   globally unique across Fly and may be taken.
+
+1. **Probe the egress before paying for a month of it.** This is the whole
+   reason for choosing Fly, and it needs no secrets — `egress:check` only reads
+   public price endpoints.
+
+   ```bash
+   fly platform regions                  # confirm jnb still exists
+   fly deploy --build-only --push        # prints the registry.fly.io image ref
+   fly machine run -r jnb --rm <image> npm run egress:check
+   ```
+
+   Repeat with `-r ams` and `-r sin`. Set `primary_region` to whichever region
+   prices all thirteen markets. If none of them clears the four, the sources
+   need changing and no host will help — read the next section before reaching
+   for another venue.
+
+2. **Set the secrets.** `fly secrets set`, never `[env]`, which is for
+   non-secret values and is committed:
+
+   ```bash
+   fly secrets set SOLANA_RPC_URL=… SUPABASE_URL=… \
+     SUPABASE_SERVICE_ROLE_KEY=… PARALLEL_SIGNER_SECRET=… \
+     PARALLEL_ORACLE_AUTHORITY_SECRET=…
+   ```
+
+   During the managed-key migration add the three `TURNKEY_*` credentials.
+   Until every liquidity key is imported use `PARALLEL_LIQUIDITY_SECRETS`
    instead; never set both as a fallback strategy.
-4. Generate a public Northflank domain for the signer and set that URL plus the
-   same `PARALLEL_SIGNER_SECRET` on the web deployment.
-5. Set the deployment health-check path to `/health`, keep one replica, and use
-   the platform's restart-on-failure policy.
-6. Confirm `/health` reports 13 markets and the intended `keyBackend`, then
-   wait for two keeper passes and confirm `/api/ready` and all source probes.
-   `npm run egress:check` on the host answers the source question in one go.
-7. Only after the cloud keeper is proven healthy, stop the laptop supervisor.
+
+3. **Deploy one machine.** `fly deploy`. Not an `--ha` pair: the rate limiter
+   counts in one process's memory, and two keepers would both push marks.
+
+4. **Point the web app at the signer.** Set `PARALLEL_SIGNER_URL` to
+   `https://<app>.fly.dev` on the Vercel deployment, with the same
+   `PARALLEL_SIGNER_SECRET`. The signer is public because Vercel has to reach
+   it across the internet; the HMAC and the signer policy are what make that
+   safe, not obscurity. Moving the web app onto Fly too would let the signer
+   stay private on the 6PN mesh — worth doing after the freeze, not before it.
+
+5. **Verify, then stand down the laptop.** Confirm `/health` reports 13 markets
+   and the intended `keyBackend`, wait for two keeper passes, confirm
+   `/api/ready` and the source probes, and only then stop the laptop
+   supervisor. `fly ssh console -C "npm run egress:check"` re-answers the
+   source question from the live host at any time, which is the one check that
+   could not be run from here.
 
 ### The four paused markets are one blocked host
 
@@ -184,6 +233,15 @@ It separates **blocked** (TCP never completes — try another host) from
 **broken** (the venue answers and the parse fails — the API changed, and it
 will fail anywhere). If the four come back green on the cloud host, moving
 the keeper fixes them and no new venue is needed.
+
+On Fly that is one command against a real machine in a real region, which is
+why it is step 1 of the runbook above rather than something to find out after
+the first bill. Neither form needs a secret:
+
+```bash
+fly machine run -r jnb --rm <image> npm run egress:check  # before deploying
+fly ssh console -C "npm run egress:check"                 # after
+```
 
 **Do not fix this with a rate aggregator.** CoinGecko, CoinMarketCap,
 exchangerate.host and the like return the *official* rate converted from USD,
@@ -292,9 +350,12 @@ rather than the last.
 
 ## The honest list of what is not done
 
-- The Northflank project and repository link exist, but service creation is
-  blocked at the card-verification form. No billing method was entered; the
-  secrets, domain, deployment, and two-pass verification remain incomplete.
+- Fly is configured but not deployed. `fly.toml` and the `Dockerfile` are
+  committed and the schema is verified against Fly's reference, but `flyctl` is
+  not installed here and no command in the runbook above has been run: no app,
+  no secrets, no machine, no region probe, no two-pass verification. Fly needs
+  a card. Northflank, the previous target, blocked at card verification before
+  a service could be created at all.
 - Rate limiting counts in one process's memory. Fine for one instance; the
   faucet's own cooldown is durable, so the path that moves value does not rely
   on it.
@@ -304,5 +365,6 @@ rather than the last.
   production plan. No account, import, credential, or policy exists; local-key
   mode is required until a paid KMS choice is explicitly approved.
 - Four markets (EGP, GHS, KES, PKR) are paused by one unreachable host,
-  `www.okx.com`. Re-probe from the cloud egress with `npm run egress:check`;
-  they remain paused whenever fewer than two sources survive.
+  `www.okx.com`. Step 1 of the Fly runbook re-probes the cloud egress before
+  any money is committed; they remain paused whenever fewer than two sources
+  survive, on any host.

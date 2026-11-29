@@ -9,6 +9,34 @@ interesting part of a fix is usually the mistake.
 
 ## Unreleased — devnet beta
 
+### 2026-11-29 — a host that can be tested before it is paid for
+
+**The deployment target moved from Northflank to Fly.** Northflank blocked at
+card verification before a service could be created at all. The deciding
+difference is not price, though: four markets are paused because
+`www.okx.com` does not answer from this network, so "which host" and "why are
+four markets dead" are the same question — and Fly is the one option that can
+answer it on a real machine, in a chosen region, before a month is committed.
+`fly machine run -r <region> --rm <image> npm run egress:check` needs no
+secrets at all, because the probe only reads public price endpoints.
+
+- `fly.toml` sets `auto_stop_machines = "off"`. The file `fly launch`
+  generates sets it to `"stop"`, which suspends a machine the proxy sees no
+  traffic for. The keeper serves no traffic — it reads sources and pushes
+  marks on a timer — so that default would have frozen every mark on the
+  exchange while `/health` went on answering. The same shape as the silent
+  file-store fallback: healthy-looking, and wrong.
+- `kill_timeout = 30`, because the keeper finishes its current pass before
+  exiting and that was measured at about 15 seconds. Fly's default is 5.
+- The build context was 112 MB, 99 MB of it cloned upstream repositories the
+  `Dockerfile` never copies. `fly deploy` uploads the context to a remote
+  builder, which makes `.dockerignore` a question of what leaves this machine
+  and not only a size optimisation. It already excluded `wallets/` and
+  `.env`; it now also excludes `reference/`, `out/` and `design-assets/`.
+- Not deployed. `flyctl` is not installed here, so the configuration is
+  verified against Fly's reference documentation and no command in the
+  runbook has been run.
+
 ### 2026-11-26 — remediating the codebase audit
 
 **Security.** The API is guarded. Each route now shares one wrapper: a per-caller
