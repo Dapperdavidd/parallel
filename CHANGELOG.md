@@ -9,6 +9,18 @@ interesting part of a fix is usually the mistake.
 
 ## Unreleased — devnet beta
 
+### 2026-11-30 — keep the devnet keeper warm without a hosting bill
+
+**The $0 deployment remains on Render, with a real liveness monitor.** Fly's
+configuration validated and an empty app was created, but an always-on Fly
+Machine is metered. No Machine, remote build, secret, payment method, or charge
+was created. UptimeRobot now checks Render's `/health` response every five
+minutes and requires the exact `"ok":true` health marker, with the existing
+email alert contact notified on failure. Its first check caught the expected
+cold-start `502`; the next scheduled check passed and the monitor recovered to
+Up. This removes ordinary idle sleep for the devnet demo, not Render's right to
+restart or suspend a free service.
+
 ### 2026-11-29 — a host that can be tested before it is paid for
 
 **The deployment target moved from Northflank to Fly.** Northflank blocked at

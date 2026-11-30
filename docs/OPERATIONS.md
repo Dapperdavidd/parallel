@@ -76,8 +76,18 @@ The cloud target is Fly. The root `Dockerfile` and `fly.toml` run the keeper
 and signer as one always-on machine through `npm run cloud`; `/health` belongs
 to the signer and is the deployment health check. If either child exits, the
 supervisor stops the other and exits so Fly restarts the complete unit. Until
-that machine exists and its secrets are set, the laptop supervisor remains the
-live process.
+that machine exists and its secrets are set, Render remains the live cloud
+process and the laptop supervisor is only a local fallback.
+
+The current **$0 devnet fallback** is the existing free Render web service,
+kept warm by UptimeRobot monitor `804856180`. It makes a keyword request to
+`https://parallel-staging.onrender.com/health` every five minutes and opens an
+incident when `"ok":true` is absent; the owner's existing email contact receives
+the alert. The first cold check correctly caught a Render `502`, and the next
+scheduled check recovered to Up. This removes ordinary idle cold starts, not
+Render's free-tier limitations: Render may restart or suspend the service, and
+high service-initiated traffic can exhaust the free allowance. Treat the
+monitor as devnet availability, never as a production SLA.
 
 Fly replaced Northflank, which blocked at card verification before a service
 could be created at all. Fly also needs a card — it is pay-as-you-go, about
@@ -142,9 +152,9 @@ boots happily and fails every write.
 ### Fly keeper + signer
 
 `fly.toml` is committed and carries the reasoning for every value that is not a
-default. `flyctl` is not installed on this machine, so **nothing below has been
-run**: the configuration is verified against Fly's reference documentation, not
-against the CLI.
+default. `flyctl` 0.5.19 was installed on 2026-11-30. The configuration still
+passes `fly config validate`, and the empty `parallel-keeper` app exists. It has
+no image, machine, probe, secret, or charge; validation is not deployment.
 
 **Do not run `fly launch`.** It rewrites `fly.toml`, and the file it generates
 sets `auto_stop_machines = "stop"` — which suspends a machine the proxy sees no
@@ -184,8 +194,10 @@ on the exchange while `/health` kept answering.
    Until every liquidity key is imported use `PARALLEL_LIQUIDITY_SECRETS`
    instead; never set both as a fallback strategy.
 
-3. **Deploy one machine.** `fly deploy`. Not an `--ha` pair: the rate limiter
-   counts in one process's memory, and two keepers would both push marks.
+3. **Deploy one machine.** `fly deploy --ha=false`. The current CLI defaults
+   `--ha` to true on a first deploy; plain `fly deploy` can therefore create a
+   spare machine. Do not accept that default: the rate limiter counts in one
+   process's memory, and two keepers would both push marks.
 
 4. **Point the web app at the signer.** Set `PARALLEL_SIGNER_URL` to
    `https://<app>.fly.dev` on the Vercel deployment, with the same
