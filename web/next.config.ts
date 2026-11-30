@@ -11,12 +11,16 @@ import path from "node:path";
  *
  *   npm run build   ->  builds into .next-build, dev keeps running
  *
- * `outputFileTracingRoot` is pinned because the repo root also has a
- * package-lock.json, which Next would otherwise take as the workspace root.
+ * Server routes read the committed market registry one directory up. Trace
+ * from the repo root and include that file explicitly so Vercel's functions
+ * receive it when `web/` is the project root.
  */
 const nextConfig: NextConfig = {
   reactStrictMode: true,
-  outputFileTracingRoot: path.join(__dirname),
+  outputFileTracingRoot: path.join(__dirname, ".."),
+  outputFileTracingIncludes: {
+    "/*": ["../market-registry.json"],
+  },
   distDir: process.env.NEXT_DIST_DIR ?? ".next",
   // The dev badge sits over the hero headline.
   devIndicators: false,
