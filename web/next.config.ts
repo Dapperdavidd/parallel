@@ -10,6 +10,7 @@ import path from "node:path";
  * It looks like an application bug and is not one.
  *
  *   npm run build   ->  builds into .next-build, dev keeps running
+ *   Vercel          ->  builds into .next, which its Next.js builder expects
  *
  * Server routes read the committed market registry one directory up. Trace
  * from the repo root and include that file explicitly so Vercel's functions
@@ -21,7 +22,7 @@ const nextConfig: NextConfig = {
   outputFileTracingIncludes: {
     "/*": ["../market-registry.json"],
   },
-  distDir: process.env.NEXT_DIST_DIR ?? ".next",
+  distDir: process.env.VERCEL ? ".next" : process.env.NEXT_DIST_DIR ?? ".next",
   // The dev badge sits over the hero headline.
   devIndicators: false,
 };
