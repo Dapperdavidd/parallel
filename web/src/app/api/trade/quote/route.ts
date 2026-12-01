@@ -1,6 +1,7 @@
 import { Connection, PublicKey } from "@solana/web3.js";
 import { latestTick, listMarkets } from "@/lib/server/data";
 import { rpcUrl } from "@/lib/server/env";
+import { MAX_TRADABLE_AGE_SECONDS, openable } from "@/lib/server/freshness";
 import {
   approximateLiquidationPrice,
   assertEnginePriceSane,
@@ -49,6 +50,10 @@ export const POST = route("trade/quote", { ceiling: CEILINGS.read }, async ({ re
   if (!tick?.unitPriceUsd) {
     reject("conflict", "This market has no price right now, so there is nothing to quote");
   }
+
+  // Age, not just source health. A quote is a number somebody is about to act
+  // on, so it carries its own freshness and the ticket shows it.
+  const open = openable(tick!);
 
   const conn = new Connection(rpcUrl(), "confirmed");
   const account = await conn.getAccountInfo(new PublicKey(market!.market), "confirmed");
@@ -102,11 +107,16 @@ export const POST = route("trade/quote", { ceiling: CEILINGS.read }, async ({ re
       maxNotionalUsdc: vault?.maxNotionalUsdc ?? null,
       maxOpenInterestUsdc: vault?.maxOpenInterestUsdc ?? null,
       sideOpenInterestUsdc: sideOiUsdc,
+      /** When the index last produced this price, and whether that is recent. */
+      priceAsOf: open.freshness.asOf,
+      priceAgeSeconds: open.freshness.ageSeconds,
+      priceFresh: open.freshness.fresh,
+      maxAgeSeconds: MAX_TRADABLE_AGE_SECONDS,
       /** False when a position cannot be opened at all right now, and why. */
-      tradable: tick!.status === "ok" && Boolean(vault),
+      tradable: open.ok && Boolean(vault),
       blockedBecause:
-        tick!.status !== "ok"
-          ? "This market is paused: its index does not have enough healthy sources."
+        !open.ok
+          ? open.because
           : !vault
             ? "This market's liquidity is not ready yet."
             : notional > (vault.maxNotionalUsdc ?? 0)

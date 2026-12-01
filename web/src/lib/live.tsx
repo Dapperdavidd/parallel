@@ -31,6 +31,10 @@ import { findMarket, MARKETS, type Market } from "./mock";
 
 export interface LiveMarket {
   code: string;
+  /** Recent enough to open a position against — see the markets route. */
+  fresh?: boolean;
+  /** The age at which this market stops accepting positions, in seconds. */
+  maxAgeSeconds?: number;
   id: string;
   median: number | null;
   official: number | null;
@@ -208,6 +212,14 @@ export interface MarketView extends Market {
   pausedBecause: string | null;
   /** Seconds since the index last measured this market. */
   ageSeconds: number | null;
+  /**
+   * The last measurement is recent enough to trade on. Separate from `paused`
+   * because the remedies differ: paused means the sources failed, stale means
+   * the keeper stopped. See `lib/server/freshness.ts`.
+   */
+  fresh: boolean;
+  /** The age at which this market stops accepting positions. */
+  maxAgeSeconds: number | null;
   sourceCount: number;
   sourcesTried: number;
   /** Measured change over the last day, or null when there is not a day yet. */
@@ -243,6 +255,8 @@ function unknownMarket(code: string): MarketView {
     reason: "unknown market",
     pausedBecause: "We do not have a market with that name.",
     ageSeconds: null,
+    fresh: false,
+    maxAgeSeconds: null,
     sourceCount: 0,
     sourcesTried: 0,
     change24hPct: null,
@@ -264,6 +278,11 @@ function overlay(base: Market, l: LiveMarket | undefined): MarketView {
       reason: null,
       pausedBecause: null,
       ageSeconds: null,
+      // No live answer yet, so nothing has been measured. `priceIsSample`
+      // above is what the screens key off; claiming freshness here would let
+      // a sample price look current.
+      fresh: false,
+      maxAgeSeconds: null,
       sourceCount: 0,
       sourcesTried: 0,
       change24hPct: null,
@@ -285,6 +304,8 @@ function overlay(base: Market, l: LiveMarket | undefined): MarketView {
     reason: l.reason,
     pausedBecause: l.pausedBecause,
     ageSeconds: l.ageSeconds,
+    fresh: l.fresh ?? false,
+    maxAgeSeconds: l.maxAgeSeconds ?? null,
     sourceCount: l.sourceCount ?? l.sources.length,
     sourcesTried: l.sourcesTried ?? l.sources.length,
     change24hPct: l.change24hPct,

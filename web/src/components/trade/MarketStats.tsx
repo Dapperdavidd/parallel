@@ -1,25 +1,33 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { compactUsd, fmt, statsFor } from "@/lib/mock";
+import { compactUsd, fmt } from "@/lib/mock";
 import type { MarketView } from "@/lib/live";
 
 /**
  * The numbers across the top of the terminal.
  *
- * Three kinds of figure share this row, and they are not equally real:
+ * Every figure here is measured or absent. There is no third option.
  *
- *   - **measured** — mark, index, official rate, the gap, the 24h change.
- *     These come from the index service and carry a timestamp.
- *   - **sample** — volume, open interest, funding, the day's range. There are
- *     no real trades to measure yet, so these are the mock file's values.
- *   - **stale** — a measured figure whose market has since paused, so what is
- *     on screen is the last thing we knew rather than the current price.
+ * It used to carry invented ones: a seeded pseudo-random 24h volume, a funding
+ * rate with a live ticking countdown beside it, and a day's range derived from
+ * sample candles. They were tagged `sample` and had honest tooltips, and that
+ * was not enough. `$160K` next to a running clock reads as an exchange
+ * statistic no matter what the label says, and this engine accrues no funding
+ * at all — so the countdown was counting down to nothing. A number nobody
+ * measured does not belong on a screen where people risk money, however it is
+ * annotated.
  *
- * Before, all three rendered identically. A trader reading "24h volume
- * $412,083" had no way to know nobody had traded, and a paused market showed
- * its sample price from the day the mock file was written as though it were
- * live. Every figure here now says which kind it is.
+ * So the kinds are now:
+ *
+ *   - **measured** — mark, index, official rate, the gap, the 24h change, open
+ *     interest. From the index service or read from the chain, with a
+ *     timestamp behind them.
+ *   - **stale** — a measured figure whose market has since paused or whose
+ *     keeper has stopped: the last thing we knew, not the current price.
+ *   - **absent** — an em dash and a sentence saying why there is no figure.
+ *
+ * `sample` survives only for the price itself, on a market the index has never
+ * priced, where the alternative is a blank screen.
  */
 
 /** Past this, "live" is not the right word for it. */
@@ -57,12 +65,6 @@ function Stat({
   );
 }
 
-const countdown = (sec: number): string => {
-  const m = Math.floor(sec / 60);
-  const s = sec % 60;
-  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
-};
-
 /** "12s ago", "4m ago", "2h ago" — short enough to sit in a pill. */
 function ago(seconds: number): string {
   if (seconds < 60) return `${seconds}s ago`;
@@ -72,21 +74,6 @@ function ago(seconds: number): string {
 }
 
 export function MarketStats({ market }: { market: MarketView }) {
-  const s = statsFor(market);
-
-  /**
-   * The funding countdown depends on the wall clock, so rendering it during
-   * SSR guarantees a hydration mismatch. Start blank, fill in after mount,
-   * then tick — which is what a countdown should do anyway.
-   */
-  const [left, setLeft] = useState<number | null>(null);
-  useEffect(() => {
-    const tick = (): void => setLeft(3600 - (Math.floor(Date.now() / 1000) % 3600));
-    tick();
-    const t = setInterval(tick, 1000);
-    return () => clearInterval(t);
-  }, []);
-
   const stale = market.ageSeconds !== null && market.ageSeconds > STALE_AFTER_SECONDS;
   // A measured figure is only "measured" while the measurement is current.
   const priceKind = market.priceIsSample ? "sample" : stale ? "stale" : "measured";
@@ -94,8 +81,6 @@ export function MarketStats({ market }: { market: MarketView }) {
   const change = market.live ? market.change24hPct : null;
   const up = (change ?? 0) >= 0;
   const gap = market.off > 0 ? (market.px / market.off - 1) * 100 : null;
-  const span = Math.max(s.high24h - s.low24h, 1e-9);
-  const markPos = Math.min(100, Math.max(0, ((s.mark - s.low24h) / span) * 100));
 
   return (
     <div className="hstats">
@@ -176,30 +161,25 @@ export function MarketStats({ market }: { market: MarketView }) {
       />
       <Stat
         label="24h volume"
-        value={compactUsd(s.volume24hUsd)}
-        kind="sample"
-        hint="No real volume to measure yet: this market has had no trades."
+        value="—"
+        hint="We do not report a volume figure. This is a devnet market and the measured total would say nothing useful about liquidity."
       />
       <Stat
         label="Open interest"
         value={
-          market.openInterestUsdc === null
-            ? compactUsd(s.openInterestUsd)
-            : compactUsd(market.openInterestUsdc)
+          market.openInterestUsdc === null ? "—" : compactUsd(market.openInterestUsdc)
         }
-        kind={market.openInterestUsdc === null ? "sample" : "measured"}
+        kind={market.openInterestUsdc === null ? "measured" : stale ? "stale" : "measured"}
         hint={
           market.openInterestUsdc === null
-            ? "Sample figure. The vault panel shows the real capital behind this market."
+            ? "The engine's open interest is not readable right now."
             : "Both sides of the engine's open interest, read from the chain."
         }
       />
       <Stat
-        label={`Funding / ${left === null ? "--:--" : countdown(left)}`}
-        value={`${s.fundingPct >= 0 ? "+" : ""}${s.fundingPct.toFixed(4)}%`}
-        color={s.fundingPct >= 0 ? "var(--up)" : "var(--dn)"}
-        kind="sample"
-        hint="Positive means longs pay shorts. The deployed engine does not accrue funding yet."
+        label="Funding"
+        value="—"
+        hint="This engine does not accrue funding, so there is no funding payment in either direction. Any rate or countdown here would be describing a mechanism that does not run."
       />
       <Stat
         label="Contract"
@@ -207,21 +187,13 @@ export function MarketStats({ market }: { market: MarketView }) {
         hint="Each contract is this much local currency."
       />
 
-      {/* Where the mark sits in the day's range — the one thing the numbers
-          above cannot show you at a glance. */}
-      <div className="hstat hrange" title="24h range, with the mark price marked">
-        <span className="hstat-l">
-          24h range
-          <i className="hstat-tag">sample</i>
-        </span>
-        <div className="hrange-row">
-          <b className="mono">{fmt(s.low24h, market.dp)}</b>
-          <span className="hrange-track">
-            <span className="hrange-dot" style={{ left: `${markPos}%` }} />
-          </span>
-          <b className="mono">{fmt(s.high24h, market.dp)}</b>
-        </div>
-      </div>
+      {/* The range bar was drawn from sample candles, so the dot sat where no
+          measurement put it. The chart is the honest place for a range. */}
+      <Stat
+        label="24h range"
+        value="—"
+        hint="Read the range off the chart. A separate figure here was built from sample candles, not from measured prices."
+      />
     </div>
   );
 }

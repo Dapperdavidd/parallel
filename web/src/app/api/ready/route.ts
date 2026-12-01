@@ -1,16 +1,26 @@
 import { Connection } from "@solana/web3.js";
 import { latestTicks, listMarkets } from "@/lib/server/data";
 import { mode, rpcUrl } from "@/lib/server/env";
+import { keeperFreshness, openable } from "@/lib/server/freshness";
 import { CEILINGS, route } from "@/lib/server/request";
 import { ok } from "@/lib/server/respond";
 
 /**
  * Readiness: can this process actually serve a trader?
  *
- * Three dependencies, checked independently so the answer says *which* one is
- * down rather than just "not ready": the market registry, the index store, and
- * devnet. Each failure is reported rather than thrown, because a readiness
- * probe that 500s tells an operator less than one that explains itself.
+ * Four dependencies, checked independently so the answer says *which* one is
+ * down rather than just "not ready": the market registry, the index store, the
+ * keeper, and devnet. Each failure is reported rather than thrown, because a
+ * readiness probe that 500s tells an operator less than one that explains
+ * itself.
+ *
+ * The keeper is a separate check from the store for a reason. The store
+ * answering is not the same as the index being written: every tick in it can
+ * say `status: "ok"` while the process that produces them has been dead for
+ * days. This probe used to count exactly those rows as healthy and report a
+ * deployment ready to trade on a week-old price. It now counts only markets
+ * that are actually tradable, and fails outright when the newest tick in the
+ * whole store has aged out.
  *
  * The HTTP status is the machine-readable part — 200 when a trade could be
  * placed, 503 when it could not — so this can sit behind an uptime check
@@ -75,17 +85,40 @@ export const GET = route("ready", { ceiling: CEILINGS.read, sameOrigin: false },
     checks.push({ name: "registry", ok: false, detail: describe(error) });
   }
 
+  let keeperDetail = "not reached";
+  let keeperOk = false;
+  let lastIndexWriteAt: string | null = null;
+  let lastPushTx: string | null = null;
   try {
     const ticks = await within(latestTicks(), "the index store");
-    liveMarkets = [...ticks.values()].filter((tick) => tick.status === "ok").length;
+    const all = [...ticks.values()];
+    // Tradable, not merely stored: source health and age, from the same
+    // definition the quote and prepare routes enforce.
+    liveMarkets = all.filter((tick) => openable(tick).ok).length;
     checks.push({
       name: "index",
       ok: liveMarkets > 0,
-      detail: `${liveMarkets} of ${totalMarkets || ticks.size} markets priced`,
+      detail: `${liveMarkets} of ${totalMarkets || ticks.size} markets tradable`,
     });
+
+    const keeper = keeperFreshness(all);
+    keeperOk = keeper.fresh;
+    lastIndexWriteAt = keeper.asOf;
+    keeperDetail = keeper.fresh
+      ? `last index write ${keeper.ageSeconds}s ago`
+      : (keeper.staleBecause ?? "the keeper has stopped");
+
+    // The newest tick that actually reached the chain, so an operator can see
+    // a keeper that is measuring but failing to push.
+    lastPushTx =
+      all
+        .filter((tick) => tick.pushedTx)
+        .sort((a, b) => (a.ts < b.ts ? 1 : a.ts > b.ts ? -1 : 0))[0]?.pushedTx ?? null;
   } catch (error) {
     checks.push({ name: "index", ok: false, detail: describe(error) });
+    keeperDetail = describe(error);
   }
+  checks.push({ name: "keeper", ok: keeperOk, detail: keeperDetail });
 
   try {
     const slot = await within(new Connection(rpcUrl(), "confirmed").getSlot("confirmed"), "devnet");
@@ -98,8 +131,11 @@ export const GET = route("ready", { ceiling: CEILINGS.read, sameOrigin: false },
   const body = {
     ready,
     mode: mode(),
+    /** Markets a position could be opened on right now — not merely stored. */
     marketsLive: liveMarkets,
     marketsTotal: totalMarkets,
+    lastIndexWriteAt,
+    lastPushTx,
     checks,
     at: new Date().toISOString(),
   };

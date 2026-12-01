@@ -1,6 +1,7 @@
 import { ComputeBudgetProgram, Connection, PublicKey, Transaction } from "@solana/web3.js";
 import { latestTick, listMarkets } from "@/lib/server/data";
 import { rpcUrl } from "@/lib/server/env";
+import { openable } from "@/lib/server/freshness";
 import {
   approximateLiquidationPrice,
   assertEnginePriceSane,
@@ -85,10 +86,22 @@ export const POST = route("trade/prepare", { ceiling: CEILINGS.prepare }, async 
     reject("bad_request", `This market allows at most ${market!.maxLeverage}x leverage`);
   }
 
+  /**
+   * The gate that matters, and the one that was missing.
+   *
+   * This used to check `status === "paused"` and nothing else, so a stored
+   * tick saying `ok` authorised a signed, leveraged position no matter how old
+   * it was. `openable` applies source health *and* age from one definition
+   * (`lib/server/freshness.ts`), shared with `/api/trade/quote` and
+   * `/api/markets` so the board, the review screen and the signature cannot
+   * disagree about whether a market is open.
+   *
+   * Closing is not gated this way — see `/api/trade/close/prepare`. Stale
+   * prices must stop us taking new risk, never stop somebody shedding theirs.
+   */
   const tick = await latestTick(market!.id);
-  if (!tick || tick.median === null || tick.unitPriceUsd === null || tick.status === "paused") {
-    reject("conflict", "This market is paused: its index does not have enough healthy sources");
-  }
+  const open = openable(tick ?? null);
+  if (!open.ok) reject("conflict", open.because ?? "This market is not accepting positions");
 
   const requestedNotional = input.marginUsdc * input.leverage;
   if (requestedNotional > vault.maxNotionalUsdc) {

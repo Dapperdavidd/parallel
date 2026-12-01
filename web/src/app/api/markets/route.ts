@@ -4,6 +4,10 @@ import {
   listMarkets,
   registryMeta,
 } from "@/lib/server/data";
+import {
+  MAX_TRADABLE_AGE_SECONDS,
+  openable,
+} from "@/lib/server/freshness";
 import { engineMarks } from "@/lib/server/marks";
 import { CEILINGS, route } from "@/lib/server/request";
 import { ok } from "@/lib/server/respond";
@@ -47,8 +51,17 @@ export interface LiveMarket {
   unitLabel: string;
   maxLeverage: number;
   status: string;
-  /** PRD F2: a paused market accepts no new positions. */
+  /**
+   * PRD F2: a paused market accepts no new positions — and neither does one
+   * whose price has gone stale. `status: "ok"` is a claim about the sources
+   * that produced the last tick, not about when; a dead keeper leaves every
+   * market reading `ok` forever. See `lib/server/freshness.ts`.
+   */
   acceptingPositions: boolean;
+  /** Whether the last tick is recent enough to trade on. */
+  fresh: boolean;
+  /** The age at which this market stops accepting positions. */
+  maxAgeSeconds: number;
   reason: string | null;
   sources: string[];
   /** How many sources were in the median, and how many we tried. */
@@ -136,6 +149,8 @@ export const GET = route(
     const rows: LiveMarket[] = markets.map((m, i) => {
       const t = ticks.get(m.id);
       const status = t?.status ?? "unknown";
+      // One definition of tradable, shared with the quote and prepare routes.
+      const open = openable(t ?? null, now);
       const mark = marks.get(m.id) ?? null;
       const basisBps =
         mark && t?.unitPriceUsd
@@ -158,14 +173,20 @@ export const GET = route(
         unitLabel: m.unitLabel,
         maxLeverage: m.maxLeverage,
         status,
-        acceptingPositions: status === "ok",
+        acceptingPositions: open.ok,
+        fresh: open.freshness.fresh,
+        maxAgeSeconds: MAX_TRADABLE_AGE_SECONDS,
         reason: t?.reason ?? null,
         sources: t?.sourcesUsed ?? [],
         sourceCount: t?.sourcesUsed?.length ?? 0,
         sourcesTried: t?.breakdown?.length ?? t?.sourcesUsed?.length ?? 0,
         ts: t?.ts ?? null,
         ageSeconds: t?.ts ? Math.max(0, Math.round((now - new Date(t.ts).getTime()) / 1000)) : null,
-        pausedBecause: pausedBecause(status, t?.reason ?? null),
+        // A market whose sources failed explains itself in the index
+        // service's vocabulary; one whose sources were fine but whose price
+        // has aged out needs the other sentence.
+        pausedBecause:
+          status === "ok" ? open.because : pausedBecause(status, t?.reason ?? null),
         change24hPct: change24h(days[i] ?? { reference: null, hasFullDay: false }, t?.median ?? null),
         lastPushTx: t?.pushedTx ?? null,
         marketAccount: m.market,

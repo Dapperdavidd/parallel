@@ -18,6 +18,10 @@ import { readScale } from "@/lib/chart-scale";
 
 /** What /api/candles returns. */
 interface ChartFeed {
+  /** Local-currency units in one contract, for converting a tick to the quote. */
+  unit: number;
+  /** When the newest measurement in this series was taken. */
+  at: string | null;
   /** OHLC in the familiar quote — local currency per USD. */
   candles: { openTs: string; open: number; high: number; low: number; close: number }[];
   ticks: { ts: string; price: number; median: number | null }[];
@@ -36,6 +40,16 @@ interface ChartFeed {
  * instead — clearly as the official rate, never as our street index.
  */
 const MIN_REAL_CANDLES = 8;
+
+/** What the chart is drawing, so the caption can say so without guessing. */
+export interface ChartSource {
+  mode: "index" | "official-candles" | "official" | "sample";
+  indexFrom: string | null;
+  /** The opening time of the newest bar on screen. */
+  through: string | null;
+  /** Seconds between the newest bar and the newest measurement we hold. */
+  behindSeconds: number | null;
+}
 
 /** PRD F6 asks for five timeframes. */
 export const TIMEFRAMES = ["1H", "4H", "1D", "1W", "1M"] as const;
@@ -169,6 +183,7 @@ export function PriceChart({
   showFills = true,
   showOfficial = true,
   onSource,
+  markQuote = null,
 }: {
   market: Market;
   timeframe: Timeframe;
@@ -180,7 +195,16 @@ export function PriceChart({
   /** Draw the published official rate behind the candles. A reader preference. */
   showOfficial?: boolean;
   /** Tells the caller what the chart is actually showing, so it can say so. */
-  onSource?: (s: { mode: "index" | "official-candles" | "official" | "sample"; indexFrom: string | null }) => void;
+  onSource?: (s: ChartSource) => void;
+  /**
+   * The engine's own price in the quote scale, drawn as its own labelled line.
+   *
+   * It used to be absent, and the line at the index value was labelled
+   * "mark" — so the chart read `mark 1,446.8` while the header beside it read
+   * `Mark 1,439.23` and `Index 1,446.8`. One of those two numbers was a lie
+   * about which quantity it was, which is worse than not drawing it.
+   */
+  markQuote?: number | null;
 }) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
@@ -191,7 +215,8 @@ export function PriceChart({
   const ema50Ref = useRef<ISeriesApi<"Line"> | null>(null);
   /** The `market|timeframe` whose data the current viewport was fitted to. */
   const fittedRef = useRef<string>("");
-  const markRef = useRef<IPriceLine | null>(null);
+  const indexLineRef = useRef<IPriceLine | null>(null);
+  const markLineRef = useRef<IPriceLine | null>(null);
   /** The wheel handler needs the bar count without re-binding on every pass. */
   const barCountRef = useRef(0);
 
@@ -371,7 +396,8 @@ export function PriceChart({
       officialRef.current = null;
       ma20Ref.current = null;
       ema50Ref.current = null;
-      markRef.current = null;
+      indexLineRef.current = null;
+      markLineRef.current = null;
       setApi(null);
     };
   }, []);
@@ -424,6 +450,38 @@ export function PriceChart({
       // Enough measured history to draw the index itself.
       data = real.map(toCandle);
       mode = "index";
+      /**
+       * Bring the newest bar up to the newest measurement.
+       *
+       * Pre-rolled candles are written by the keeper on a slower cadence than
+       * the index itself, so the series could end hours behind the headline
+       * price — a 1H chart ending on 30 November beside an index updating on
+       * 2 December, with the two visually joined and nothing saying so. The
+       * ticks in this same response are the authority for the current bucket:
+       * they are the measurements the candles are rolled from, so using them
+       * cannot disagree with the series, only extend it.
+       */
+      const step = STEP_SECONDS[timeframe];
+      const unit = feed?.unit ?? market.unitSize;
+      for (const tick of feed?.ticks ?? []) {
+        const price = tick.price !== null && tick.price > 0 ? unit / tick.price : tick.median;
+        if (price === null || !Number.isFinite(price) || price <= 0) continue;
+        const at = Math.floor(new Date(tick.ts).getTime() / 1000);
+        if (!Number.isFinite(at)) continue;
+        const bucket = Math.floor(at / step) * step;
+        const last = data[data.length - 1]!;
+        if (bucket < (last.time as number)) continue;
+        if (bucket === last.time) {
+          data[data.length - 1] = {
+            ...last,
+            high: Math.max(last.high, price),
+            low: Math.min(last.low, price),
+            close: price,
+          };
+        } else {
+          data.push({ time: bucket, open: price, high: price, low: price, close: price });
+        }
+      }
     } else if (feed?.officialCandles && feed.officialCandles.length > 0) {
       // Not enough measured history at this timeframe — a weekly or monthly
       // chart of a two-day-old index is one candle. The published daily rates
@@ -453,9 +511,14 @@ export function PriceChart({
       mode = "sample";
     }
 
+    const newestBar = data.length > 0 ? (data[data.length - 1]!.time as number) : null;
+    const measuredAt = feed?.at ? Math.floor(new Date(feed.at).getTime() / 1000) : null;
     onSource?.({
       mode,
       indexFrom: real.length > 0 ? real[0]!.openTs : null,
+      through: newestBar === null ? null : new Date(newestBar * 1000).toISOString(),
+      behindSeconds:
+        newestBar === null || measuredAt === null ? null : Math.max(0, measuredAt - newestBar),
     });
     candles.setData(
       data.map((c) => ({
@@ -510,18 +573,41 @@ export function PriceChart({
       );
     }
 
-    // Mark price: a labelled line at the latest index value. Remove the
-    // previous one first — createPriceLine adds, it does not replace, so
-    // changing market or timeframe would otherwise stack lines up.
-    if (markRef.current) candles.removePriceLine(markRef.current);
-    markRef.current = candles.createPriceLine({
+    /**
+     * Two prices, two lines, each labelled with what it is.
+     *
+     * The index is what these candles are made of. The mark is what the engine
+     * would fill at, and the gap between them is the basis — a real, standing
+     * property of this market, not a rounding error. Drawing one and labelling
+     * it the other made the chart contradict the header above it.
+     *
+     * Remove the previous lines first: createPriceLine adds, it does not
+     * replace, so changing market or timeframe would stack them up.
+     */
+    if (indexLineRef.current) candles.removePriceLine(indexLineRef.current);
+    indexLineRef.current = candles.createPriceLine({
       price: market.px,
       color: "#3D5CF5",
       lineWidth: 1,
       lineStyle: LineStyle.Dashed,
       axisLabelVisible: true,
-      title: "mark",
+      title: "index",
     });
+
+    if (markLineRef.current) {
+      candles.removePriceLine(markLineRef.current);
+      markLineRef.current = null;
+    }
+    if (typeof markQuote === "number" && Number.isFinite(markQuote) && markQuote > 0) {
+      markLineRef.current = candles.createPriceLine({
+        price: markQuote,
+        color: "#E0A33A",
+        lineWidth: 1,
+        lineStyle: LineStyle.Dotted,
+        axisLabelVisible: true,
+        title: "mark",
+      });
+    }
 
     // The viewer's own confirmed trades, each snapped to the candle it landed
     // in. Previously these arrows were placed at arbitrary bar offsets from the
@@ -571,7 +657,7 @@ export function PriceChart({
     // `showFills` and `showOfficial` belong here: without them, turning an
     // overlay off waited for the next data pass to take effect, which looks
     // like a switch that does not work.
-  }, [market, timeframe, trades, feed, indicators, showFills, showOfficial, onSource]);
+  }, [market, timeframe, trades, feed, indicators, showFills, showOfficial, onSource, markQuote]);
 
   const zoom = useCallback((factor: number) => {
     const chart = chartRef.current;

@@ -10,6 +10,7 @@ import { usePreferences } from "@/lib/preferences";
 import { useChainPortfolio } from "@/lib/useChainPortfolio";
 import {
   PriceChart,
+  type ChartSource,
   TIMEFRAMES,
   type ChartIndicators,
   type Timeframe,
@@ -54,21 +55,45 @@ export function TradeView() {
 
   // The chart says what it is actually drawing — measured index, or the
   // published official rate standing in for the span before we existed.
-  const [source, setSource] = useState<{
-    mode: "index" | "official-candles" | "official" | "sample";
-    indexFrom: string | null;
-  }>({ mode: "sample", indexFrom: null });
+  const [source, setSource] = useState<ChartSource>({
+    mode: "sample",
+    indexFrom: null,
+    through: null,
+    behindSeconds: null,
+  });
   // Only update when something actually changed: the chart reports on every
   // data pass, and a new object each time would re-render in a loop.
   const onSource = useCallback(
-    (next: { mode: "index" | "official-candles" | "official" | "sample"; indexFrom: string | null }) =>
+    (next: ChartSource) =>
       setSource((prev) =>
-        prev.mode === next.mode && prev.indexFrom === next.indexFrom ? prev : next,
+        prev.mode === next.mode &&
+        prev.indexFrom === next.indexFrom &&
+        prev.through === next.through &&
+        prev.behindSeconds === next.behindSeconds
+          ? prev
+          : next,
       ),
     [],
   );
 
-  const caption =
+  /**
+   * Say so when the series does not reach the headline price.
+   *
+   * The 1H chart ended on 30 November while the index above it was updating on
+   * 2 December, with the last old candle drawn flush against the current
+   * price line — which reads as continuous history. The active bar is now
+   * brought up to the newest measurement, so this should normally be silent;
+   * when it is not, the gap gets named rather than smoothed over.
+   */
+  const behind =
+    source.behindSeconds !== null && source.behindSeconds > 300 && source.through !== null
+      ? `chart through ${new Date(source.through).toLocaleString(undefined, {
+          dateStyle: "medium",
+          timeStyle: "short",
+        })}`
+      : null;
+
+  const base =
     source.mode === "index"
       ? "Parallel street index · official rate dashed"
       : source.mode === "official-candles"
@@ -144,7 +169,9 @@ export function TradeView() {
               <span className="ind-dot ema" /> EMA 50
             </button>
             <span className="chart-caption">
-              {caption}
+              {behind ? <strong style={{ color: "var(--warn, #E0A33A)" }}>{behind}</strong> : null}
+              {behind ? " · " : null}
+              {base}
             </span>
           </div>
 
@@ -156,6 +183,7 @@ export function TradeView() {
             showOfficial={preferences.showOfficial}
             trades={(trades ?? []).filter((t) => t.marketId === `USD/${m.c}`)}
             onSource={onSource}
+            markQuote={m.mark}
           />
           <BottomPanel market={m} />
         </section>
