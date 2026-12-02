@@ -550,10 +550,10 @@ input[type=range]{width:100%;accent-color:var(--pri)}
 
 /* ---------- additions for the React build ---------- */
 
-/* next/font self-hosts Geist and exposes it as CSS variables. The prototype
+/* Geist ships with the app and exposes its font files as CSS variables. The prototype
    pulled it from Google Fonts; the tokens above still name 'Geist' literally,
    so point both at the variables rather than editing every rule. */
-body{font-family:var(--font-geist),Geist,system-ui,sans-serif}
+body{font-family:var(--font-geist-sans),Geist,system-ui,sans-serif}
 .mono,.inp.mono,.postable td,.row b,.mhead .stat b{font-family:var(--font-geist-mono),var(--mono)}
 
 /* The prototype toggled views with .view/.on; Next gives us real routes, so
