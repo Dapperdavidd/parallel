@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { fmt, MARKETS, premium } from "@/lib/mock";
+import { fmt, MARKETS, MARKETS_MEASURED_LABEL, premium } from "@/lib/mock";
 import { DocShell, H3 } from "../DocShell";
 import { FAUCET_USDC_TARGET } from "@/lib/faucet";
 
@@ -33,7 +33,7 @@ export default function FaqPage() {
       <H3>Why is your price different from my bank&apos;s?</H3>
       <p>
         Because banks quote the official rate and we quote the street rate. On the naira
-        that gap is currently about {premium(ngn).toFixed(1)}%. Neither is wrong — they
+        that gap was about {premium(ngn).toFixed(1)}% on {MARKETS_MEASURED_LABEL}. Neither is wrong — they
         measure different things, and we show both side by side so you can see it.
       </p>
 

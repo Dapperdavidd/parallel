@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { MARKETS, fmt } from "@/lib/mock";
+import { MARKETS, MARKETS_MEASURED_LABEL, fmt } from "@/lib/mock";
 import { DocShell } from "../DocShell";
 
 export const metadata: Metadata = {
@@ -19,7 +19,8 @@ export default function HedgingPage() {
       lead="Hedging is not trading. You are not trying to make money — you are trying to stop losing it."
     >
       <p>
-        Say you hold {ngn.sym}2,000,000 and you need it in a month. Today that is about{" "}
+        Say you hold {ngn.sym}2,000,000 and you need it in a month. At the rate we measured
+        on {MARKETS_MEASURED_LABEL} that was about{" "}
         <b>${fmt(2_000_000 / ngn.px)}</b>. If the {currency} weakens 10% before you spend
         it, the same money buys roughly 10% fewer dollars. You did nothing wrong and you
         are poorer.

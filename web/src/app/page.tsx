@@ -27,7 +27,8 @@ export default function HomePage() {
               test dollars.
             </h2>
             <p style={{ margin: 0, fontSize: 19, color: "var(--ink2)", lineHeight: 1.6 }}>
-              Email or Google. Your wallet is made for you, funded, and fees are on us. You land
+              Sign in with an email address. Your wallet is made for you and funded, and
+              Parallel charges no trading fee. You land
               on the naira market, ready to trade.
             </p>
             <div>

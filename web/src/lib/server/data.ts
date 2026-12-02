@@ -694,3 +694,65 @@ export async function dayChangeReference(marketId: string): Promise<DayReference
   );
   return { reference: match?.median ?? null, hasFullDay };
 }
+
+// ------------------------------------------------------- last real price --
+
+/**
+ * The most recent tick that actually had a price.
+ *
+ * A paused market's latest tick carries `median: null` — correctly, because
+ * the index refused to publish one. The board then fell back to the sample
+ * price in `lib/mock.ts`, so USD/INR sat in the table showing ₹103.08 and a
+ * premium against the official rate while its status said paused and its
+ * source count said 0 of 2. That number was measured on 2026-11-20 and was
+ * never anything else.
+ *
+ * So a paused market now shows what we last actually saw, with the time we saw
+ * it, or nothing at all. One indexed lookup per market: `median is not null`
+ * ordered by time, limit one.
+ */
+export interface LastPrice {
+  median: number;
+  unitPriceUsd: number | null;
+  official: number | null;
+  premiumPct: number | null;
+  ts: string;
+}
+
+export async function lastPricedTick(marketId: string): Promise<LastPrice | null> {
+  const client = db();
+  if (client) {
+    const { data, error } = await client
+      .from("index_ticks")
+      .select("median, unit_price_usd, official, premium, ts")
+      .eq("market_id", marketId)
+      .not("median", "is", null)
+      .order("ts", { ascending: false })
+      .limit(1);
+    if (error) throw new Error(`supabase read last price: ${error.message}`);
+    const row = data?.[0];
+    if (!row) return null;
+    return {
+      median: row.median as number,
+      unitPriceUsd: (row.unit_price_usd as number) ?? null,
+      official: (row.official as number) ?? null,
+      premiumPct: (row.premium as number) ?? null,
+      ts: row.ts as string,
+    };
+  }
+
+  const rows = await readLines<Tick>(tickFile(marketId));
+  for (let i = rows.length - 1; i >= 0; i -= 1) {
+    const row = rows[i]!;
+    if (row.median !== null) {
+      return {
+        median: row.median,
+        unitPriceUsd: row.unitPriceUsd,
+        official: row.official,
+        premiumPct: row.premiumPct,
+        ts: row.ts,
+      };
+    }
+  }
+  return null;
+}

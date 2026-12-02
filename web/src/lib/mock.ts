@@ -50,6 +50,21 @@ export interface Market {
   maxOpenInterestUsdc?: number;
 }
 
+/**
+ * The day the figures below were measured, by `npm run spike5`.
+ *
+ * Exported because copy that quotes one of these prices has to say when it was
+ * true. The docs homepage opened with "Right now, naira buyers pay about
+ * ₦1,437.50" — a measurement from this date, written in the present tense,
+ * while the live index said something else. A dated example is honest and a
+ * stale "right now" is not, and the live number is one click away on the
+ * board.
+ */
+export const MARKETS_MEASURED_ON = "2026-11-20";
+
+/** Human form of the same date, for copy. */
+export const MARKETS_MEASURED_LABEL = "20 November 2026";
+
 /** Measured live on 2026-11-20 by `npm run spike5`. */
 export const MARKETS: Market[] = [
   { c: "NGN", sym: "₦",   name: "Nigerian naira",      px: 1437.50, off: 1350.33, lev: 5, st: "Live", reg: "Africa",        dp: 2, src: ["Quidax", "Luno", "OKX P2P"],              unitSize: 1000, unitLabel: "kNGN" },

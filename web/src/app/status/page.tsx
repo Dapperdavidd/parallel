@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { SiteTop } from "@/components/SiteTop";
 import { Footer } from "@/components/Footer";
-import { StatusBoard } from "@/components/StatusBoard";
+import { PausedMarketsNote, StatusBoard } from "@/components/StatusBoard";
 
 export const metadata: Metadata = {
   title: "System status — Parallel",
@@ -20,9 +20,13 @@ export const metadata: Metadata = {
  *
  * It also states what we are aiming at, because "operational" means nothing
  * without a number beside it. The objectives are the ones in
- * docs/OPERATIONS.md, and they are modest on purpose: four of the thirteen
+ * docs/OPERATIONS.md, and they are modest on purpose: several of the thirteen
  * markets depend on peer-to-peer venues that block our egress, and promising
  * all thirteen would be a promise about somebody else's firewall.
+ *
+ * Which markets those are is read from the board rather than written here.
+ * This page used to name four of them as the ones that "usually" pause, and on
+ * the day it was audited all four were live while the page went on saying it.
  */
 export default function StatusPage() {
   return (
@@ -86,20 +90,19 @@ export default function StatusPage() {
               maxWidth: "70ch",
             }}
           >
-            <li>
-              <b style={{ color: "var(--ink)" }}>Four markets pause themselves.</b> EGP, GHS, KES
-              and PKR usually sit on one reachable price source. Two is our floor for a median, so
-              they pause rather than quote a number we do not believe.
-            </li>
+            <PausedMarketsNote />
             <li>
               <b style={{ color: "var(--ink)" }}>The price keeper runs on one machine.</b> If it
-              stops, prices go stale and markets pause themselves — the safe failure, but still an
-              outage.
+              stops, no new price is published — and after six minutes every market stops
+              accepting new positions, because we will not open one against a price we cannot
+              confirm is current. Closing an existing position is deliberately exempt: a quiet
+              index must not trap anybody in a trade. The safe failure, but still an outage.
             </li>
             <li>
               <b style={{ color: "var(--ink)" }}>No funding payments.</b> The Percolator build on
-              devnet does not accrue funding through its price path. Verified on-chain, and the app
-              shows zero rather than inventing payments.
+              devnet does not accrue funding through its price path. Verified on-chain, and the
+              terminal shows a dash rather than a rate — an earlier version showed a rate and a
+              ticking countdown for a mechanism that does not run.
             </li>
             <li>
               <b style={{ color: "var(--ink)" }}>Devnet only.</b> Test tokens, no cash value, no

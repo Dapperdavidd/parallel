@@ -1,5 +1,6 @@
 import {
   dayChangeReference,
+  lastPricedTick,
   latestTicks,
   listMarkets,
   registryMeta,
@@ -70,6 +71,19 @@ export interface LiveMarket {
   ts: string | null;
   /** Seconds since the index last produced a figure for this market. */
   ageSeconds: number | null;
+  /**
+   * The last price we actually measured, for a market with none right now.
+   *
+   * Null while the market is live, because `median` above is the answer then.
+   * A paused market used to fall through to the sample price in the client's
+   * mock file — a figure measured on 2026-11-20 — and show a premium computed
+   * from it. This is what we really last saw, and `lastPriceAt` is when.
+   */
+  lastPrice: number | null;
+  lastPriceAt: string | null;
+  /** Seconds since that measurement, computed here so no screen needs a clock. */
+  lastPriceAgeSeconds: number | null;
+  lastPricePremiumPct: number | null;
   /** Plain words for why a market is not accepting positions. */
   pausedBecause: string | null;
   /** Percent change over the last 24h of index history. */
@@ -145,6 +159,16 @@ export const GET = route(
       ),
     );
 
+    // One more, and only for the markets that need it: what we last saw on a
+    // market that has no price now.
+    const lastPrices = await Promise.all(
+      markets.map((m) =>
+        (ticks.get(m.id)?.median ?? null) === null
+          ? lastPricedTick(m.id).catch(() => null)
+          : Promise.resolve(null),
+      ),
+    );
+
     const now = Date.now();
     const rows: LiveMarket[] = markets.map((m, i) => {
       const t = ticks.get(m.id);
@@ -180,6 +204,12 @@ export const GET = route(
         sources: t?.sourcesUsed ?? [],
         sourceCount: t?.sourcesUsed?.length ?? 0,
         sourcesTried: t?.breakdown?.length ?? t?.sourcesUsed?.length ?? 0,
+        lastPrice: lastPrices[i]?.median ?? null,
+        lastPriceAt: lastPrices[i]?.ts ?? null,
+        lastPriceAgeSeconds: lastPrices[i]?.ts
+          ? Math.max(0, Math.round((now - new Date(lastPrices[i]!.ts).getTime()) / 1000))
+          : null,
+        lastPricePremiumPct: lastPrices[i]?.premiumPct ?? null,
         ts: t?.ts ?? null,
         ageSeconds: t?.ts ? Math.max(0, Math.round((now - new Date(t.ts).getTime()) / 1000)) : null,
         // A market whose sources failed explains itself in the index

@@ -76,7 +76,13 @@ function ago(seconds: number): string {
 export function MarketStats({ market }: { market: MarketView }) {
   const stale = market.ageSeconds !== null && market.ageSeconds > STALE_AFTER_SECONDS;
   // A measured figure is only "measured" while the measurement is current.
-  const priceKind = market.priceIsSample ? "sample" : stale ? "stale" : "measured";
+  // A last-observed price is a real measurement, just not a current one —
+  // which is exactly what the `stale` kind already says on the label.
+  const priceKind = market.priceIsSample
+    ? "sample"
+    : market.priceIsLastObserved || stale
+      ? "stale"
+      : "measured";
 
   const change = market.live ? market.change24hPct : null;
   const up = (change ?? 0) >= 0;
@@ -90,18 +96,21 @@ export function MarketStats({ market }: { market: MarketView }) {
         title={
           market.pausedBecause ??
           (market.live
-            ? `Measured from ${market.sourceCount} of ${market.sourcesTried} sources`
+            ? `Measured from ${market.sourceCount} of ${market.sourcesTried} sources, ` +
+              `of ${market.src.length} configured`
             : "Sample data: the index has not priced this market yet")
         }
       >
         <span className="hstat-l">Index</span>
         <b className="hstat-v">
           <span className="fresh-dot" />
-          {market.paused
-            ? "Paused"
-            : market.live
-              ? `${market.ageSeconds === null ? "live" : ago(market.ageSeconds)} · ${market.sourceCount}/${market.sourcesTried} sources`
-              : "Sample data"}
+          {market.live
+            ? `${market.ageSeconds === null ? "live" : ago(market.ageSeconds)} · ${market.sourceCount}/${market.sourcesTried} sources`
+            : market.priceIsLastObserved && market.priceAgeSeconds !== null
+              ? `Paused · last seen ${ago(market.priceAgeSeconds)}`
+              : market.paused
+                ? "Paused · no price"
+                : "Sample data"}
         </b>
       </div>
 

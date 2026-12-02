@@ -31,6 +31,11 @@ import { findMarket, MARKETS, type Market } from "./mock";
 
 export interface LiveMarket {
   code: string;
+  /** What we last actually measured, when there is no current price. */
+  lastPrice?: number | null;
+  lastPriceAt?: string | null;
+  lastPriceAgeSeconds?: number | null;
+  lastPricePremiumPct?: number | null;
   /** Recent enough to open a position against — see the markets route. */
   fresh?: boolean;
   /** The age at which this market stops accepting positions, in seconds. */
@@ -72,6 +77,15 @@ interface LiveState {
   byCode: Map<string, LiveMarket>;
   /** True once a response with at least one priced market has arrived. */
   isLive: boolean;
+  /**
+   * False until the first read of `/api/markets` has settled, either way.
+   *
+   * The landing table used to render the sample price from `lib/mock.ts` for
+   * this interval and then swap it for the real one, so USD/INR appeared live
+   * at its 2026-11-20 sample price and became paused a moment later. A market
+   * must never look open because we have not asked yet.
+   */
+  loaded: boolean;
   /** When the last successful fetch landed. */
   at: string | null;
   /** How many consecutive reads have failed. Zero when all is well. */
@@ -90,6 +104,7 @@ const BACKOFF_MS = [5_000, 15_000, 60_000, 120_000];
 export function LiveProvider({ children }: { children: React.ReactNode }) {
   const [byCode, setByCode] = useState<Map<string, LiveMarket>>(new Map());
   const [isLive, setIsLive] = useState(false);
+  const [loaded, setLoaded] = useState(false);
   const [at, setAt] = useState<string | null>(null);
   const [failures, setFailures] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -121,6 +136,9 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       setError(err instanceof Error ? err.message : String(err));
       setFailures((count) => count + 1);
     } finally {
+      // Settled, either way: the screens may stop showing a loading state and
+      // start showing whatever we actually know, including nothing.
+      if (!controller.signal.aborted) setLoaded(true);
       if (inFlight.current === controller) inFlight.current = null;
     }
   }, []);
@@ -170,8 +188,8 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
   }, [load, failures]);
 
   const value = useMemo<LiveState>(
-    () => ({ byCode, isLive, at, failures, error, refresh: () => void load() }),
-    [byCode, isLive, at, failures, error, load],
+    () => ({ byCode, isLive, loaded, at, failures, error, refresh: () => void load() }),
+    [byCode, isLive, loaded, at, failures, error, load],
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
@@ -182,6 +200,7 @@ export function useLive(): LiveState {
     useContext(Ctx) ?? {
       byCode: new Map(),
       isLive: false,
+      loaded: false,
       at: null,
       failures: 0,
       error: null,
@@ -204,6 +223,22 @@ export interface MarketView extends Market {
   live: boolean;
   /** The price on screen is the sample from the mock file, not a measurement. */
   priceIsSample: boolean;
+  /** The first read has not settled yet, so nothing on screen is an answer. */
+  loading: boolean;
+  /**
+   * The price on screen is real but old: the last thing we measured before
+   * this market stopped publishing. Shown with `priceAt`.
+   */
+  priceIsLastObserved: boolean;
+  /** When the price on screen was measured. Null for a sample. */
+  priceAt: string | null;
+  /**
+   * Seconds since the price on screen was measured.
+   *
+   * From the server, so a component never needs `Date.now()` during render —
+   * which would differ between the server pass and hydration.
+   */
+  priceAgeSeconds: number | null;
   /** This market will not take a new position. */
   paused: boolean;
   /** Why, in the index service's own vocabulary. */
@@ -251,6 +286,10 @@ function unknownMarket(code: string): MarketView {
     unitLabel: "—",
     live: false,
     priceIsSample: false,
+    priceIsLastObserved: false,
+    priceAt: null,
+    priceAgeSeconds: null,
+    loading: false,
     paused: true,
     reason: "unknown market",
     pausedBecause: "We do not have a market with that name.",
@@ -268,12 +307,16 @@ function unknownMarket(code: string): MarketView {
 }
 
 /** Lay the live numbers over a sample market. */
-function overlay(base: Market, l: LiveMarket | undefined): MarketView {
+function overlay(base: Market, l: LiveMarket | undefined, loaded = true): MarketView {
   if (!l) {
     return {
       ...base,
       live: false,
+      loading: !loaded,
       priceIsSample: true,
+      priceIsLastObserved: false,
+      priceAt: null,
+      priceAgeSeconds: null,
       paused: false,
       reason: null,
       pausedBecause: null,
@@ -292,14 +335,30 @@ function overlay(base: Market, l: LiveMarket | undefined): MarketView {
       known: true,
     };
   }
+  /**
+   * Three kinds of price, and the screens need to tell them apart.
+   *
+   * A live median is a measurement. A paused market's last observed median is
+   * also a measurement, just an old one — worth showing, with its time. The
+   * sample in `lib/mock.ts` is neither, and it used to be what a paused market
+   * fell back to: USD/INR showed ₹103.08 and a premium against the official
+   * rate while reporting 0 of 2 sources, because that was the number measured
+   * on the day the mock file was written.
+   */
+  const observed = l.median ?? l.lastPrice ?? null;
   return {
     ...base,
-    px: l.median ?? base.px,
+    loading: false,
+    px: observed ?? base.px,
     off: l.official ?? base.off,
     lev: l.maxLeverage,
     src: l.sources.length > 0 ? l.sources : base.src,
     live: l.median !== null,
-    priceIsSample: l.median === null,
+    priceIsSample: observed === null,
+    priceIsLastObserved: l.median === null && (l.lastPrice ?? null) !== null,
+    priceAt: l.median !== null ? (l.ts ?? null) : (l.lastPriceAt ?? null),
+    priceAgeSeconds:
+      l.median !== null ? l.ageSeconds : (l.lastPriceAgeSeconds ?? null),
     paused: !l.acceptingPositions,
     reason: l.reason,
     pausedBecause: l.pausedBecause,
@@ -322,7 +381,7 @@ function overlay(base: Market, l: LiveMarket | undefined): MarketView {
 }
 
 export function useMarket(code: string): MarketView {
-  const { byCode } = useLive();
+  const { byCode, loaded } = useLive();
 
   // Memoised: callers pass this straight into effect dependency arrays, and a
   // fresh object every render re-fires those effects forever.
@@ -331,12 +390,15 @@ export function useMarket(code: string): MarketView {
     // No silent substitution. This used to answer with the naira for any code
     // it did not recognise, so a URL naming one currency rendered another.
     if (!base) return unknownMarket(code);
-    return overlay(base, byCode.get(code));
-  }, [byCode, code]);
+    return overlay(base, byCode.get(code), loaded);
+  }, [byCode, code, loaded]);
 }
 
 /** Every market, live numbers applied. Order follows the sample data. */
 export function useMarkets(): MarketView[] {
-  const { byCode } = useLive();
-  return useMemo(() => MARKETS.map((base) => overlay(base, byCode.get(base.c))), [byCode]);
+  const { byCode, loaded } = useLive();
+  return useMemo(
+    () => MARKETS.map((base) => overlay(base, byCode.get(base.c), loaded)),
+    [byCode, loaded],
+  );
 }

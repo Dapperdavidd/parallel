@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { MARKETS, fmt, premium } from "@/lib/mock";
+import { MARKETS, MARKETS_MEASURED_LABEL, fmt, premium } from "@/lib/mock";
 import { DocShell } from "./DocShell";
 import { DOC_GROUPS } from "./nav";
 
@@ -27,11 +27,12 @@ export default function StartHerePage() {
         is usually higher, and it is the one that decides what your money is really worth.
       </p>
       <p>
-        Right now, {currency} buyers pay about{" "}
+        On {MARKETS_MEASURED_LABEL}, {currency} buyers were paying about{" "}
         <b className="mono">{fmt(ngn.px, ngn.dp)}</b> per dollar on the street, while the
-        official rate says <b className="mono">{fmt(ngn.off, ngn.dp)}</b> — a gap of{" "}
+        official rate said <b className="mono">{fmt(ngn.off, ngn.dp)}</b> — a gap of{" "}
         <b>{premium(ngn).toFixed(1)}%</b>. Banks and brokers quote the official number.
-        Parallel quotes the real one.
+        Parallel quotes the real one. For today&apos;s figure, measured in the last two
+        minutes, see <Link href="/app/markets">the market board</Link>.
       </p>
       <p>
         Parallel lets you do two things with that: <b>trade</b> the dollar against your

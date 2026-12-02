@@ -2,7 +2,7 @@
 
 import { AppLink } from "./AppLink";
 import { fmt, premium, type Market } from "@/lib/mock";
-import { useMarkets } from "@/lib/live";
+import { useMarkets, type MarketView } from "@/lib/live";
 
 function CurrencyBadge({ m, small = false }: { m: Market; small?: boolean }) {
   return (
@@ -49,10 +49,17 @@ export function StatusPill({
  * `codes` decides which markets show, so the landing can display a slice.
  */
 export function MarketRows({ codes }: { codes: string[] }) {
-  // Live prices where the index has them, sample values where it does not.
+  /**
+   * Live prices where the index has them, and nothing where it does not.
+   *
+   * This table used to render the sample price from `lib/mock.ts` for the
+   * moment before the first `/api/markets` read landed, then swap it. So
+   * USD/INR appeared live at its 2026-11-20 sample price and turned paused a
+   * beat later — the one market in the list that was actually paused looked
+   * open for as long as anybody's first glance lasts.
+   */
   const live = useMarkets();
-  const byCode = (c: string): Market & { paused?: boolean } =>
-    live.find((m) => m.c === c) ?? live[0]!;
+  const byCode = (c: string): MarketView => live.find((m) => m.c === c) ?? live[0]!;
 
   return (
     <>
@@ -77,10 +84,35 @@ export function MarketRows({ codes }: { codes: string[] }) {
               </span>
             </span>
             <span className="mono hide-sm">{m.lev}x</span>
-            <span className="mono">{fmt(m.px, m.dp)}</span>
-            <span className="mono" style={{ color: p >= 0 ? "var(--amb)" : "var(--ink2)" }}>
-              {p >= 0 ? "+" : ""}
-              {p.toFixed(1)}%
+            <span
+              className="mono"
+              style={m.live ? undefined : { color: "var(--ink3)" }}
+              title={
+                m.loading
+                  ? "Reading the index…"
+                  : m.priceIsLastObserved && m.priceAgeSeconds !== null
+                    ? "This market is not publishing a price now. This is the last one we measured."
+                    : m.priceIsSample
+                      ? "The index has no price for this market."
+                      : undefined
+              }
+            >
+              {m.loading ? "·  ·  ·" : m.priceIsSample ? "—" : fmt(m.px, m.dp)}
+            </span>
+            <span
+              className="mono"
+              style={
+                m.live ? { color: p >= 0 ? "var(--amb)" : "var(--ink2)" } : { color: "var(--ink3)" }
+              }
+            >
+              {m.loading || m.priceIsSample ? (
+                "—"
+              ) : (
+                <>
+                  {p >= 0 ? "+" : ""}
+                  {p.toFixed(1)}%
+                </>
+              )}
             </span>
             <span className="hide-sm">
               <StatusPill m={m} paused={m.paused} />

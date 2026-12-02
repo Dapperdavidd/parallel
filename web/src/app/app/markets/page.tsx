@@ -231,9 +231,23 @@ export default function MarketsPage() {
                   </span>
                 </span>
                 <span className="mono">{m.lev}x</span>
-                <span className="mono" style={m.priceIsSample ? { color: "var(--ink3)" } : undefined}>
-                  {fmt(m.px, m.dp)}
-                  {m.priceIsSample && <i className="hstat-tag">sample</i>}
+                {/* Three kinds of price, said apart. A paused market used to
+                    fall through to the sample in the mock file and show it in
+                    the same ink as a measurement. */}
+                <span
+                  className="mono"
+                  style={m.live ? undefined : { color: "var(--ink3)" }}
+                  title={
+                    m.priceIsSample
+                      ? "A sample figure. The index has not priced this market."
+                      : m.priceIsLastObserved && m.priceAt
+                        ? `Last measured ${new Date(m.priceAt).toLocaleString()}. This market is not publishing a price now.`
+                        : undefined
+                  }
+                >
+                  {m.loading ? "·  ·  ·" : m.priceIsSample ? "—" : fmt(m.px, m.dp)}
+                  {!m.loading && m.priceIsSample && <i className="hstat-tag">no price</i>}
+                  {m.priceIsLastObserved && <i className="hstat-tag">last seen</i>}
                 </span>
                 {/* Source health: how many of the venues we asked answered
                     with a price we kept. Two is the floor for a median. */}
@@ -244,9 +258,22 @@ export default function MarketsPage() {
                 >
                   {m.sourcesTried > 0 ? `${m.sourceCount}/${m.sourcesTried}` : "—"}
                 </span>
-                <span className="mono" style={{ color: gap >= 0 ? "var(--amb)" : "var(--ink2)" }}>
-                  {gap >= 0 ? "+" : ""}
-                  {gap.toFixed(1)}%
+                <span
+                  className="mono"
+                  style={
+                    m.priceIsSample
+                      ? { color: "var(--ink3)" }
+                      : { color: gap >= 0 ? "var(--amb)" : "var(--ink2)" }
+                  }
+                >
+                  {m.loading || m.priceIsSample ? (
+                    "—"
+                  ) : (
+                    <>
+                      {gap >= 0 ? "+" : ""}
+                      {gap.toFixed(1)}%
+                    </>
+                  )}
                 </span>
                 <span style={{ display: "flex", justifyContent: "flex-end" }}>
                   <StatusPill m={m} paused={m.paused} reason={m.pausedBecause} />

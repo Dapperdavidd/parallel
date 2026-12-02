@@ -85,7 +85,7 @@ export function StatusBoard() {
         <b>{headline.words}</b>
         {ready && (
           <span className="smeta">
-            {ready.marketsLive} of {ready.marketsTotal} markets priced
+            {ready.marketsLive} of {ready.marketsTotal} markets tradable
             {paused.length > 0 && ` · ${paused.length} paused`}
             {stale.length > 0 && ` · ${stale.length} stale`}
             {" · checked "}
@@ -154,5 +154,53 @@ export function StatusBoard() {
         </div>
       </section>
     </>
+  );
+}
+
+
+/**
+ * Which markets are paused, from the board rather than from memory.
+ *
+ * The limitations list on the status page used to name EGP, GHS, KES and PKR
+ * as the markets that "usually" pause — and on the day of the audit all four
+ * were live while the page went on saying it. A limitation written down by
+ * hand describes the day it was written. This one describes now, and says
+ * nothing when there is nothing to say.
+ */
+export function PausedMarketsNote() {
+  const markets = useMarkets();
+  const paused = markets.filter((m) => m.paused && !m.loading);
+  const anyLoaded = markets.some((m) => !m.loading);
+
+  if (!anyLoaded) {
+    return (
+      <li>
+        <b style={{ color: "var(--ink)" }}>Markets can pause themselves.</b> Reading the
+        board…
+      </li>
+    );
+  }
+
+  if (paused.length === 0) {
+    return (
+      <li>
+        <b style={{ color: "var(--ink)" }}>Markets can pause themselves.</b> All{" "}
+        {markets.length} are accepting positions at the moment. A market pauses when fewer
+        than two independent price sources answer, or when its last price ages out — it
+        quotes nothing rather than a number we do not believe, and it reopens on its own.
+      </li>
+    );
+  }
+
+  return (
+    <li>
+      <b style={{ color: "var(--ink)" }}>
+        {paused.length === 1 ? "One market is paused" : `${paused.length} markets are paused`}
+        .
+      </b>{" "}
+      {paused.map((m) => `USD/${m.c}`).join(", ")} — a market needs two independent price
+      sources for a median, and pauses rather than quote a number we do not believe. Each
+      one reopens by itself. Closing an existing position keeps working throughout.
+    </li>
   );
 }
