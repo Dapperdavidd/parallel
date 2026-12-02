@@ -47,6 +47,16 @@ interface Store extends DemoState {
   signOut: () => void;
   /** Request the devnet faucet minimum. Returns the amount added. */
   topUp: () => Promise<number>;
+  /**
+   * Prove this wallet is the caller's, for a route that needs to know.
+   *
+   * Returns the challenge token and the wallet's signature over it, ready to
+   * put in a request body. See `lib/server/wallet-proof.ts`.
+   */
+  proveWallet: (purpose: "faucet" | "hedge-history") => Promise<{
+    proof: string;
+    signature: string;
+  }>;
 }
 
 const Ctx = createContext<Store | null>(null);
@@ -137,44 +147,59 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
    * embedded wallet signs without a dialog (`lib/privy.tsx`), so a person
    * signing in sees funds arrive rather than a prompt they did not ask for.
    */
+  /**
+   * Ask for a challenge, sign it, and hand back what a route needs to check.
+   *
+   * Shared because there are now two things behind a wallet proof: the faucet,
+   * which mints, and hedge history, which is private. The embedded wallet
+   * signs without a dialog (`lib/privy.tsx`), so this is invisible to the
+   * person in the ordinary case.
+   */
+  const proveWallet = useCallback(
+    async (purpose: "faucet" | "hedge-history"): Promise<{ proof: string; signature: string }> => {
+      const wallet = wallets[0];
+      if (!wallet || !walletAddress) throw new Error("Your Solana wallet is not ready");
+
+      const challenged = await fetch("/api/auth/challenge", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ wallet: walletAddress, purpose }),
+      });
+      const challenge = (await challenged.json()) as {
+        message?: string;
+        token?: string;
+        error?: string;
+      };
+      if (!challenged.ok || !challenge.message || !challenge.token) {
+        throw new Error(challenge.error ?? "Could not prove this wallet is yours");
+      }
+
+      const { signature } = await signMessage({
+        message: new TextEncoder().encode(challenge.message),
+        wallet,
+      });
+      return { proof: challenge.token, signature: toBase64(signature) };
+    },
+    [wallets, walletAddress, signMessage],
+  );
+
   const fundWallet = useCallback(async (): Promise<number> => {
     const wallet = wallets[0];
     if (!wallet || !walletAddress) return 0;
 
-    const challenged = await fetch("/api/auth/challenge", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ wallet: walletAddress, purpose: "faucet" }),
-    });
-    const challenge = (await challenged.json()) as {
-      message?: string;
-      token?: string;
-      error?: string;
-    };
-    if (!challenged.ok || !challenge.message || !challenge.token) {
-      throw new Error(challenge.error ?? "Could not start the devnet top-up");
-    }
-
-    const { signature } = await signMessage({
-      message: new TextEncoder().encode(challenge.message),
-      wallet,
-    });
+    const { proof, signature } = await proveWallet("faucet");
 
     const response = await fetch("/api/faucet", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        wallet: walletAddress,
-        proof: challenge.token,
-        signature: toBase64(signature),
-      }),
+      body: JSON.stringify({ wallet: walletAddress, proof, signature }),
     });
     const body = (await response.json()) as { balance?: number; added?: number; error?: string };
     if (!response.ok || body.balance === undefined) {
       throw new Error(body.error ?? "Devnet funding failed");
     }
     return body.added ?? 0;
-  }, [wallets, walletAddress, signMessage]);
+  }, [wallets, walletAddress, proveWallet]);
 
   // One automatic top-up per wallet per session. Without the guard, a
   // re-render that changes the wallet array identity would ask again, and the
@@ -228,6 +253,7 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
       signIn,
       signOut,
       topUp,
+      proveWallet,
     }),
     [
       s,
@@ -243,6 +269,7 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
       signIn,
       signOut,
       topUp,
+      proveWallet,
     ],
   );
 

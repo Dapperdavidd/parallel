@@ -186,7 +186,7 @@ export function liquidationPrice(m: Market, side: "long" | "short", lev: number)
   return side === "long" ? m.px * (1 - room) : m.px * (1 + room);
 }
 
-export const TRADING_FEE_BPS = 6; // 0.06%
+
 
 /* ------------------------------------------------------------------ *
  * Index page / source panel

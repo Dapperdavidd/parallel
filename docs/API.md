@@ -65,6 +65,28 @@ it alone: its cooldown is a row in the store, so it survives both.
 Reads are open, so the public market data stays embeddable. Anything that
 changes state refuses a request whose `Origin` is not ours.
 
+### Freshness
+
+A stored tick saying `status: "ok"` is a claim about the sources that produced
+it, not about when. Nothing checked the when, so a keeper that stopped on a
+Sunday left thirteen markets quotable on the Wednesday: priced, signed, and
+reported healthy by `/api/ready` throughout.
+
+There is now **one** maximum age — `MAX_TRADABLE_AGE_MS` in
+`lib/server/freshness.ts`, six minutes, three keeper measurement intervals —
+applied by `/api/markets`, `/api/trade/quote` and `/api/trade/prepare`, so the
+board, the review screen and the signature cannot disagree about whether a
+market is open. One missed pass does not stop a market; a stopped keeper stops
+trading within two.
+
+**Closing is exempt.** `/api/trade/close/prepare` prices from the chain and
+does not consult it. Stale prices must stop us taking new risk, never stop
+somebody shedding theirs — the alternative turns an index outage into a trap
+for whoever is already in a position.
+
+Paused and stale are reported as different things, because the remedies differ:
+paused means the sources failed, stale means the keeper stopped.
+
 ---
 
 ## Market data
@@ -249,9 +271,17 @@ row is built from the quote this server signed and the transaction devnet
 confirmed, and written only when the two agree on size, price, side and
 accounts. A client cannot author history here, and cannot colour it in either.
 
-The quote's nonce is spent only once the row is written, so a verification that
-fails for an unrelated reason leaves the caller able to retry. Rows are
-idempotent on the transaction signature regardless.
+The quote's nonce is spent only once the row **is written** — not once the chain
+agrees. It used to be spent in between, so a database failure burned the nonce
+and the natural retry was refused as a reused quote, leaving a confirmed trade
+permanently unrecordable. Rows are idempotent on the transaction signature, so
+leaving the nonce unspent costs nothing.
+
+A confirmed trade that could not be filed answers **202** with
+`{trade, recorded: false, detail}` rather than 500. The position exists; only
+the bookkeeping is behind. The terminal says "Confirmed on chain" in that case
+instead of "Filled", and `npm run reconcile -- --write` rebuilds exactly these
+rows from the chain.
 
 ### `POST /api/hedge`
 
@@ -260,7 +290,18 @@ verification, plus three requirements the quote must satisfy: an **opening**,
 **long**, **1x** position. A close, a short or a levered position cannot be
 filed as a hedge.
 
+`amountLocal` is **checked, not trusted**, and the stored figure is the
+server's. The signed quote carries the notional and the engine price the trade
+was signed at, and the registry carries how much local currency one contract
+is; together they give what this position actually covers. A client figure more
+than 1% from it is refused with both numbers in the message. Before this, a
+1,000 tUSDC trade could be filed as protecting ten million naira and every
+receipt built from the record would have said so.
+
 `dueDate` is `YYYY-MM-DD` and must be a date that exists.
+
+Answers 202 with `recorded: false` on a write failure, for the same reason as
+`/api/trades`.
 
 ---
 
@@ -295,9 +336,35 @@ it does not return, so the UI shows a dash rather than a plausible number.
 
 `Cache-Control: private, no-store`.
 
-### `GET /api/hedge?wallet=…`
+### `POST /api/hedge/history`
 
-The hedge intents filed against that wallet's positions.
+`{wallet, proof, signature, openMarkets?}` → that wallet's hedge records.
+
+**Replaces `GET /api/hedge?wallet=…`**, which took any address in a query string
+and answered with that wallet's protected amounts and payment dates over a
+service-role connection. The `hedges` table has no anon read policy precisely
+because the data is private; the route handed it out to anybody who could type
+an address. A POST, because a proof belongs in a body rather than in a URL that
+lands in every access log on the way.
+
+`proof` and `signature` are a `hedge-history` challenge from
+`POST /api/auth/challenge` and the wallet's signature over it — the same
+mechanism as the faucet.
+
+Each record carries `state` (`open` | `closed`), `closedByTx` and `overdue`,
+and the response totals `openCoverage`. The page used to sum every record it
+had ever written and call that current protection, so a user who had closed a
+hedge was still told their next payment was covered. A hedge is an intent; the
+position is the protection. Closes are matched to hedges first-in-first-out per
+market, the same rule the cost basis uses.
+
+`openMarkets` is an optional comma-separated list of markets the caller has
+read an open position for on chain. It can only ever **close** a hedge here,
+never reopen one, so a dishonest value cannot manufacture coverage — it closes
+out a hedge whose position is gone even when the close never reached the store.
+Omit it when the chain read failed, and the recorded trades decide alone.
+
+`Cache-Control: private, no-store`.
 
 ---
 
@@ -305,7 +372,7 @@ The hedge intents filed against that wallet's positions.
 
 ### `POST /api/auth/challenge`
 
-`{wallet, purpose: "faucet"}` → `{message, token, expiresInSeconds}`.
+`{wallet, purpose: "faucet" | "hedge-history"}` → `{message, token, expiresInSeconds}`.
 
 Sign `message` **exactly**, byte for byte, with the wallet named in it. No state
 is stored: `token` is what lets the server rebuild that same challenge.
@@ -333,20 +400,30 @@ downstream, which is exactly what a process supervisor needs to know.
 
 ### `GET /api/ready`
 
-Three dependencies checked independently — the registry, the index store and
-devnet — each reported separately so the answer says *which* is down. **200**
-when a trade could be placed, **503** when it could not, so an uptime check
-needs no body parser.
+Four dependencies checked independently — the registry, the index store, the
+keeper and devnet — each reported separately so the answer says *which* is
+down. **200** when a trade could be placed, **503** when it could not, so an
+uptime check needs no body parser.
+
+The keeper is a separate check from the store on purpose. The store answering
+is not the same as the index being written, and this probe used to count a
+store full of week-old `ok` rows as healthy. `marketsLive` now counts markets
+that are **tradable** — source health and age both — rather than merely
+stored, and the `keeper` check fails outright when the newest tick anywhere in
+the store has aged out.
 
 ```json
 {
   "ready": true, "mode": "production",
   "marketsLive": 9, "marketsTotal": 13,
+  "lastIndexWriteAt": "2026-12-02T13:11:48.000Z",
+  "lastPushTx": "4xQ…",
   "checks": [
     { "name": "registry", "ok": true, "detail": "13 markets configured" },
-    { "name": "index", "ok": true, "detail": "9 of 13 markets priced" },
+    { "name": "index", "ok": true, "detail": "9 of 13 markets tradable" },
+    { "name": "keeper", "ok": true, "detail": "last index write 42s ago" },
     { "name": "devnet", "ok": true, "detail": "slot 526519523" }
   ],
-  "at": "2026-11-26T13:12:07.775Z"
+  "at": "2026-12-02T13:12:07.775Z"
 }
 ```

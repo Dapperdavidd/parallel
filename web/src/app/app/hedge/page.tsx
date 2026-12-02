@@ -30,6 +30,18 @@ interface StoredHedge {
   dueDate: string;
   txSignature: string;
   createdAt: string;
+  /**
+   * Whether the position behind this record is still open.
+   *
+   * The server decides, from the recorded closes and from the markets this
+   * wallet currently holds a position on. A hedge is an intent; the protection
+   * is the position, and this page used to total every intent it had ever
+   * filed and call that current coverage — so somebody who had closed a hedge
+   * was still told their next payment was protected.
+   */
+  state: "open" | "closed";
+  closedByTx: string | null;
+  overdue: boolean;
 }
 
 function defaultDate(): string {
@@ -42,7 +54,7 @@ const daysUntil = (date: string): number =>
   Math.max(0, Math.round((new Date(`${date}T00:00:00Z`).getTime() - Date.now()) / 86_400_000));
 
 export default function HedgePage() {
-  const { signedIn, signIn, walletAddress } = useDemo();
+  const { signedIn, signIn, walletAddress, proveWallet } = useDemo();
   const { hedge } = usePercolatorTrade();
   const toast = useToast();
 
@@ -69,9 +81,11 @@ export default function HedgePage() {
    * hedges on this market are summed and the suggestion is the **gap**.
    */
   const existing = useMemo(
-    () => hedges.filter((h) => h.marketId === `USD/${code}`),
+    () => hedges.filter((h) => h.marketId === `USD/${code}` && h.state === "open"),
     [hedges, code],
   );
+  /** Closed hedges, kept for the record but never counted as protection. */
+  const settled = useMemo(() => hedges.filter((h) => h.state === "closed"), [hedges]);
   const alreadyLocal = existing.reduce((total, h) => total + h.amountLocal, 0);
   const alreadyUsd = existing.reduce((total, h) => total + h.amountUsd, 0);
 
@@ -87,20 +101,42 @@ export default function HedgePage() {
   const attention = useMemo(
     () =>
       hedges
+        // A closed hedge cannot need attention: there is nothing to settle.
+        .filter((h) => h.state === "open")
         .map((h) => ({ ...h, days: daysUntil(h.dueDate) }))
         .filter((h) => h.days <= 7)
         .sort((a, b) => a.days - b.days),
     [hedges],
   );
 
+  /**
+   * Load this wallet's hedges, with proof that the wallet is ours.
+   *
+   * The old call was `GET /api/hedge?wallet=…`, which answered for any address
+   * anybody typed. The wallet now signs a challenge first — invisible with the
+   * embedded wallet — and the markets it actually holds positions on are sent
+   * along so the server can close out a hedge whose position is gone even if
+   * the close never reached the store.
+   */
   const load = useCallback(async (): Promise<void> => {
     if (!walletAddress) return;
-    const mine = await fetch(`/api/hedge?wallet=${encodeURIComponent(walletAddress)}`, {
+    const { proof, signature } = await proveWallet("hedge-history");
+    // Presence in `positions` already means an open leg on that market.
+    const openMarkets = [...new Set(positions.map((p) => p.portfolio.marketId))].join(",");
+    const mine = await fetch("/api/hedge/history", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
       cache: "no-store",
+      body: JSON.stringify({
+        wallet: walletAddress,
+        proof,
+        signature,
+        openMarkets,
+      }),
     });
     if (mine.ok) setHedges(((await mine.json()) as { hedges: StoredHedge[] }).hedges);
     await reload();
-  }, [walletAddress, reload]);
+  }, [walletAddress, proveWallet, positions, reload]);
 
   useEffect(() => {
     if (!signedIn || !walletAddress) return;
@@ -193,8 +229,12 @@ export default function HedgePage() {
     }
     setClosing(marketId);
     void close({ code: currency, portfolio: held.portfolio.address })
-      .then(async (signature) => {
-        toast(`Hedge closed · ${signature.slice(0, 8)}…`);
+      .then(async ({ signature, recorded }) => {
+        toast(
+          recorded
+            ? `Hedge closed · ${signature.slice(0, 8)}…`
+            : `Hedge closed · ${signature.slice(0, 8)}… · history syncing`,
+        );
         await load();
       })
       .catch((error: unknown) =>
@@ -370,11 +410,21 @@ export default function HedgePage() {
       {hedges.length > 0 && (
         <>
           <h2 style={{ fontSize: 20, margin: "32px 0 12px" }}>Your hedges</h2>
+          {settled.length > 0 && (
+            <p style={{ margin: "0 0 12px", fontSize: 13, color: "var(--ink3)", maxWidth: "62ch" }}>
+              {settled.length === 1
+                ? "One hedge below is closed"
+                : `${settled.length} hedges below are closed`}
+              . Closed hedges are kept for your records and are not counted as protection —
+              the position is what protects you, and it is no longer open.
+            </p>
+          )}
           <div className="card" style={{ padding: 0, overflowX: "auto" }}>
             <table className="postable" style={{ minWidth: 560 }}>
               <thead>
                 <tr>
                   <th>Market</th>
+                  <th>Status</th>
                   <th>Protecting</th>
                   <th>Position</th>
                   <th>Needed by</th>
@@ -384,8 +434,24 @@ export default function HedgePage() {
               </thead>
               <tbody>
                 {hedges.map((h) => (
-                  <tr key={h.txSignature}>
+                  <tr key={h.txSignature} style={h.state === "closed" ? { opacity: 0.6 } : undefined}>
                     <td>{h.marketId}</td>
+                    <td>
+                      {h.state === "closed" ? (
+                        <span title="The position behind this hedge has been closed, so it is no longer protecting anything.">
+                          Closed
+                        </span>
+                      ) : h.overdue ? (
+                        <strong
+                          style={{ color: "var(--amb)" }}
+                          title="Past its date and still open. Close it, or move the date."
+                        >
+                          Overdue
+                        </strong>
+                      ) : (
+                        <span style={{ color: "var(--up)" }}>Open</span>
+                      )}
+                    </td>
                     <td className="mono">{fmt(h.amountLocal, 0)}</td>
                     <td className="mono">{fmt(h.amountUsd)} tUSDC</td>
                     <td>

@@ -141,8 +141,13 @@ export default function PortfolioPage() {
     (portfolio: ChainPortfolio): void => {
       setClosing(portfolio.address);
       void close({ code: portfolio.code, portfolio: portfolio.address })
-        .then(async (signature) => {
-          toast(`Closed on devnet · ${short(signature)}`);
+        .then(async ({ signature, recorded }) => {
+          // The close is on chain either way; only the bookkeeping can lag.
+          toast(
+            recorded
+              ? `Closed on devnet · ${short(signature)}`
+              : `Closed on devnet · ${short(signature)} · history syncing`,
+          );
           await reload();
         })
         .catch((error: unknown) => toast(error instanceof Error ? error.message : "The close failed"))

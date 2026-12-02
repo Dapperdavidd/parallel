@@ -62,16 +62,35 @@ export default function TradingPage() {
       <H3>Funding</H3>
       <p>
         Perpetuals have no expiry, so something has to keep them tethered to the real
-        price. That is <b>funding</b>: a small payment that passes between the two sides
-        periodically. When more people are long than short, longs pay shorts, and that
-        nudges the contract price back toward the index. It is usually a tiny fraction of
-        a percent.
+        price. On most perpetual exchanges that is handled by <b>funding</b>: a small
+        payment passing between the two sides periodically, so that when more people are
+        long than short, longs pay shorts and the contract price is nudged back toward
+        the index.
+      </p>
+      <p>
+        <b>This deployment does not accrue funding.</b> The engine behind Parallel on
+        devnet has no funding mechanism running, so no payment passes in either
+        direction and the terminal shows a dash rather than a rate. What keeps the mark
+        near the index here is the keeper pushing a new price on a 0.1% move or every ten
+        minutes. If funding is ever switched on, this page and the terminal will say so
+        before it charges anybody.
       </p>
 
       <H3>Fees</H3>
       <p>
-        A trading fee of <b>0.06%</b> of position size is charged when you open. On devnet
-        the network fees are covered for you.
+        <b>Parallel charges no trading fee.</b> Opening and closing both cost zero — that
+        is the fee the signed instruction actually carries, not a promotional rate. An
+        earlier version of this page said 0.06% and the order ticket estimated that
+        against your balance; neither matched what the chain collected, which was
+        nothing.
+      </p>
+      <p>
+        You do still pay Solana. Every trade is a transaction, and your wallet pays the
+        network fee for it — about 0.000005 SOL at devnet&apos;s standard rate. Your first
+        trade also sets up a position account, which holds roughly 0.066 SOL as rent;
+        that is a deposit rather than a charge and comes back if the account is closed.
+        Devnet SOL is free from the faucet, so this costs nothing real, but your balance
+        does move and we would rather you saw it here first.
       </p>
     </DocShell>
   );

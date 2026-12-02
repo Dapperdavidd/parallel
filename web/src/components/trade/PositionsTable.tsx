@@ -30,8 +30,12 @@ export function PositionsTable() {
     (portfolio: ChainPortfolio): void => {
       setClosing(portfolio.address);
       void close({ code: portfolio.code, portfolio: portfolio.address })
-        .then(async (signature) => {
-          toast(`Closed on devnet · ${signature.slice(0, 8)}…`);
+        .then(async ({ signature, recorded }) => {
+          toast(
+            recorded
+              ? `Closed on devnet · ${signature.slice(0, 8)}…`
+              : `Closed on devnet · ${signature.slice(0, 8)}… · history syncing`,
+          );
           await reload();
         })
         .catch((e: unknown) => toast(e instanceof Error ? e.message : "The close failed"))

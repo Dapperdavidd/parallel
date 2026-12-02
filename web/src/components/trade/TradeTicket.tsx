@@ -2,7 +2,8 @@
 
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { fmt, sourceReadings, TRADING_FEE_BPS } from "@/lib/mock";
+import { fmt, sourceReadings } from "@/lib/mock";
+import { NETWORK_FEE_SOL, TRADING_FEE_BPS, tradingFeeUsdc } from "@/lib/fees";
 import type { MarketView } from "@/lib/live";
 import { useDemo } from "@/lib/store";
 import { useToast } from "@/components/Toast";
@@ -78,7 +79,15 @@ export function TradeTicket({ market }: { market: MarketView }) {
 
   const [stage, setStage] = useState<TradeStage | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
-  const [filled, setFilled] = useState<string | null>(null);
+  /**
+   * The outcome of the last trade: its signature, and whether history has it.
+   *
+   * It used to be the signature alone, and the banner said "Filled." whatever
+   * happened afterwards — including the one case that matters, where the chain
+   * accepted the trade and the store did not. A position you hold that your
+   * history denies is the most alarming thing this screen can do silently.
+   */
+  const [filled, setFilled] = useState<{ signature: string; recorded: boolean } | null>(null);
 
   const [quote, setQuote] = useState<Quote | null>(null);
   const [quoteError, setQuoteError] = useState<string | null>(null);
@@ -96,7 +105,7 @@ export function TradeTicket({ market }: { market: MarketView }) {
   const notional = size * lev;
   const maxNotional = market.maxNotionalUsdc ?? FALLBACK_MAX_NOTIONAL;
   const maxMarginForLeverage = Math.min(MAX_MARGIN, maxNotional / lev);
-  const fee = notional * (TRADING_FEE_BPS / 10_000);
+  const fee = tradingFeeUsdc(notional);
   const weakens = market.name.split(" ").slice(1).join(" ") || market.name;
   const leverageOptions = useMemo(
     () => [...new Set([1, 2, 3, market.lev].filter((value) => value <= market.lev))],
@@ -114,6 +123,45 @@ export function TradeTicket({ market }: { market: MarketView }) {
    * cancelled on change so a slow answer cannot overwrite a newer one.
    */
   const inFlight = useRef<AbortController | null>(null);
+
+  /** One request, usable by the polling effect and by `place` alike. */
+  const askForQuote = useCallback(
+    async (signal?: AbortSignal): Promise<Quote> => {
+      const response = await fetch("/api/trade/quote", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          marketId: `USD/${market.c}`,
+          side,
+          marginUsdc: size,
+          leverage: lev,
+        }),
+        signal,
+      });
+      const body = (await response.json()) as Quote & { error?: string };
+      if (!response.ok) throw new Error(body.error ?? "We could not price that right now");
+      return body;
+    },
+    [market.c, side, size, lev],
+  );
+
+  /**
+   * Re-ask on a timer.
+   *
+   * `refresh` is a dependency of the effect below, which is the whole point.
+   * It used to be its own effect that called `setSize((value) => value)` with
+   * a comment claiming that re-ran the quote — it does not. React bails out of
+   * a state update that is `Object.is`-equal to the current value, so nothing
+   * re-rendered, the effect never re-ran, and the price on the review screen
+   * was however old the last keystroke left it. A ticket can sit open for
+   * minutes.
+   */
+  const [refresh, setRefresh] = useState(0);
+  useEffect(() => {
+    const timer = setInterval(() => setRefresh((n) => n + 1), QUOTE_REFRESH_MS);
+    return () => clearInterval(timer);
+  }, []);
+
   useEffect(() => {
     if (size < 1 || !market.known) {
       setQuote(null);
@@ -125,25 +173,9 @@ export function TradeTicket({ market }: { market: MarketView }) {
       const controller = new AbortController();
       inFlight.current = controller;
       setQuoting(true);
-      void fetch("/api/trade/quote", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          marketId: `USD/${market.c}`,
-          side,
-          marginUsdc: size,
-          leverage: lev,
-        }),
-        signal: controller.signal,
-      })
-        .then(async (response) => {
-          const body = (await response.json()) as Quote & { error?: string };
+      askForQuote(controller.signal)
+        .then((body) => {
           if (cancelled) return;
-          if (!response.ok) {
-            setQuote(null);
-            setQuoteError(body.error ?? "We could not price that right now");
-            return;
-          }
           setQuote(body);
           setQuoteError(null);
         })
@@ -161,17 +193,25 @@ export function TradeTicket({ market }: { market: MarketView }) {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [market.c, market.known, side, size, lev]);
+  }, [askForQuote, market.known, size, refresh]);
 
-  // Keep the price current while somebody is deciding.
-  const [tick, setTick] = useState(0);
+  /**
+   * A clock, for showing how old the price on screen is.
+   *
+   * Null until after mount: `Date.now()` during server rendering is a
+   * guaranteed hydration mismatch, and an age is meaningless on a server
+   * anyway.
+   */
+  const [now, setNow] = useState<number | null>(null);
   useEffect(() => {
-    const timer = setInterval(() => setTick((n) => n + 1), QUOTE_REFRESH_MS);
+    const timer = setInterval(() => setNow(Date.now()), 1_000);
+    setNow(Date.now());
     return () => clearInterval(timer);
   }, []);
-  useEffect(() => {
-    if (tick > 0) setSize((value) => value); // re-runs the quote effect
-  }, [tick]);
+  const quoteAgeSeconds =
+    quote && now !== null
+      ? Math.max(0, Math.round((now - new Date(quote.at).getTime()) / 1000))
+      : null;
 
   const validate = useCallback((): boolean => {
     if (!signedIn) {
@@ -206,19 +246,51 @@ export function TradeTicket({ market }: { market: MarketView }) {
     setFailure(null);
     setFilled(null);
     setStage("preparing");
+
+    /**
+     * Price it again, now.
+     *
+     * The review screen can be open for as long as somebody takes to read it,
+     * and the quote behind it is whatever the last poll left. Sending that as
+     * `expectedPriceE6` means the slippage check compares the engine's current
+     * price against a stale claim about what the trader saw — which either
+     * refuses a fair trade or waves through a move the trader never agreed to.
+     * This is the one price the trade is actually judged against, so it is
+     * fetched immediately before the signature is requested.
+     */
+    let priced: Quote;
     try {
-      const signature = await trading.open({
+      priced = await askForQuote();
+      setQuote(priced);
+      setQuoteError(null);
+    } catch (error) {
+      setFailure(
+        error instanceof Error
+          ? error.message
+          : "We could not get a current price, so nothing was sent",
+      );
+      setStage(null);
+      return;
+    }
+    if (!priced.tradable) {
+      setFailure(priced.blockedBecause ?? "This market will not take a position right now");
+      setStage(null);
+      return;
+    }
+
+    try {
+      const outcome = await trading.open({
         code: market.c,
         side,
         marginUsdc: size,
         leverage: lev,
-        // The price the review screen showed, so the server can refuse a fill
-        // that has moved past the tolerance set below.
-        expectedPriceE6: quote ? Math.round(quote.entryPrice * 1e6) : undefined,
+        // The price this trade was just quoted at, so the server can refuse a
+        // fill that has moved past the tolerance set below.
+        expectedPriceE6: Math.round(priced.entryPrice * 1e6),
         maxSlippageBps: preferences.maxSlippageBps,
         onStage: setStage,
       });
-      setFilled(signature);
+      setFilled(outcome);
       setReviewing(false);
       await reload();
     } catch (error) {
@@ -226,7 +298,7 @@ export function TradeTicket({ market }: { market: MarketView }) {
     } finally {
       setStage(null);
     }
-  }, [validate, trading, market.c, side, size, lev, quote, preferences.maxSlippageBps, reload]);
+  }, [validate, trading, market.c, side, size, lev, askForQuote, preferences.maxSlippageBps, reload]);
 
   const submit = useCallback((): void => {
     if (!validate()) return;
@@ -237,6 +309,8 @@ export function TradeTicket({ market }: { market: MarketView }) {
   }, [validate, preferences.confirmTrades, place]);
 
   const setPercent = (pct: number): void => {
+    // Kept as arithmetic rather than collapsed to `walletBalance`, so that a
+    // non-zero TRADING_FEE_BPS starts being withheld from "100%" on its own.
     const feeRate = (TRADING_FEE_BPS / 10_000) * lev;
     const spendable = walletBalance / (1 + feeRate);
     const next = Math.min(maxMarginForLeverage, spendable * (pct / 100));
@@ -460,10 +534,20 @@ export function TradeTicket({ market }: { market: MarketView }) {
             {liquidationGap !== null && <small>{liquidationGap.toFixed(1)}% away</small>}
           </b>
         </div>
-        <div>
+        <div title="What Parallel charges to open this position. The deployed engine is configured with a fee of zero, which is what the signed instruction sends.">
           <span>Trading fee</span>
-          <b>{fmt(fee)} tUSDC</b>
+          <b>{TRADING_FEE_BPS === 0 ? "None" : `${fmt(fee)} tUSDC`}</b>
         </div>
+        <div title="Solana's own charge for the transaction, paid in SOL by your wallet. Not a Parallel fee, and not avoidable.">
+          <span>Network fee</span>
+          <b>~{NETWORK_FEE_SOL} SOL</b>
+        </div>
+        {quoteAgeSeconds !== null && (
+          <div title="How long ago the server priced this. It is re-asked every few seconds, and again immediately before you sign.">
+            <span>Priced</span>
+            <b>{quoteAgeSeconds < 2 ? "just now" : `${quoteAgeSeconds}s ago`}</b>
+          </div>
+        )}
       </div>
 
       {/* How full this side of the market is. Better to see it before
@@ -512,10 +596,18 @@ export function TradeTicket({ market }: { market: MarketView }) {
         </p>
       )}
       {filled && !busy && (
-        <p className="tx-done" role="status">
-          Filled.{" "}
-          <a href={explorerTx(filled)} target="_blank" rel="noreferrer">
-            {shortSignature(filled)} ↗
+        <p className={filled.recorded ? "tx-done" : "tx-done is-syncing"} role="status">
+          {filled.recorded ? (
+            "Filled. "
+          ) : (
+            <>
+              <b>Confirmed on chain.</b> Your position is open and the signature below proves
+              it. We have not been able to file it in your history yet — that is our
+              bookkeeping, not your trade.{" "}
+            </>
+          )}
+          <a href={explorerTx(filled.signature)} target="_blank" rel="noreferrer">
+            {shortSignature(filled.signature)} ↗
           </a>
         </p>
       )}

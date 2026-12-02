@@ -247,8 +247,19 @@ function usePercolatorTradeValue() {
     [wallets, ensurePortfolio, send],
   );
 
+  /**
+   * Returns the chain outcome *and* whether history was written.
+   *
+   * It used to discard everything but the signature, so the ticket said
+   * "Filled." whether or not the row existed — the one case where the trade is
+   * real and the history is not is exactly the case somebody needs to be told
+   * about.
+   */
   const open = useCallback(
-    async (input: OpenInput) => (await openWithContext(input)).signature,
+    async (input: OpenInput): Promise<{ signature: string; recorded: boolean }> => {
+      const result = await openWithContext(input);
+      return { signature: result.signature, recorded: result.recorded };
+    },
     [openWithContext],
   );
 
@@ -328,15 +339,19 @@ function usePercolatorTradeValue() {
       input.onStage?.("wallet");
       const signature = await send(bytesFromBase64(body.transaction));
       input.onStage?.("recording");
-      await fetch("/api/trades", {
+      // Same contract as `open`: a close that the chain accepted and the store
+      // did not is reported, not swallowed.
+      const recorded = await fetch("/api/trades", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ signature, quoteToken: body.quoteToken }),
-      }).catch(() => undefined);
+      })
+        .then((response) => response.ok)
+        .catch(() => false);
       invalidate("/api/trades");
       invalidate("/api/portfolio");
       input.onStage?.("done");
-      return signature;
+      return { signature, recorded };
     },
     [wallets, send],
   );

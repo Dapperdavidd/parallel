@@ -17,7 +17,7 @@ export const dynamic = "force-dynamic";
 
 const body = shape({
   wallet: address(),
-  purpose: oneOf(["faucet"] as const),
+  purpose: oneOf(["faucet", "hedge-history"] as const),
 });
 
 export const POST = route(

@@ -28,7 +28,13 @@ const KIND = "wallet-proof";
 const TTL_MS = 5 * 60_000;
 const SPKI_ED25519_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
 
-export type Purpose = "faucet";
+export type Purpose = "faucet" | "hedge-history";
+
+/** What the signing prompt tells the person they are agreeing to. */
+const PURPOSE_WORDS: Record<Purpose, string> = {
+  faucet: "devnet test funds",
+  "hedge-history": "reading your own hedge records",
+};
 
 interface Payload {
   wallet: string;
@@ -48,7 +54,7 @@ function challengeText(payload: Payload, nonce: string): string {
     "Parallel — prove you hold this wallet",
     "",
     `Wallet:  ${payload.wallet}`,
-    `For:     ${payload.purpose === "faucet" ? "devnet test funds" : payload.purpose}`,
+    `For:     ${PURPOSE_WORDS[payload.purpose] ?? payload.purpose}`,
     `Issued:  ${payload.issued}`,
     `Nonce:   ${nonce}`,
     "",
