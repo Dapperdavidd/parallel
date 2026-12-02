@@ -294,7 +294,9 @@ async function main(): Promise<void> {
   const board = await json<{ markets: Market[]; collateralMint: string | null }>(
     await fetch(`${base}/api/markets`),
   );
-  const market = board.markets.find((m) => m.acceptingPositions && m.fresh);
+  const market =
+    board.markets.find((m) => m.id === "USD/NGN" && m.acceptingPositions && m.fresh) ??
+    board.markets.find((m) => m.acceptingPositions && m.fresh);
   step("a market is open and fresh enough to trade", Boolean(market), market?.id ?? "none");
   if (!market || !board.collateralMint) {
     throw new Error("no tradable market, or no collateral mint — nothing to do");
@@ -446,7 +448,11 @@ async function main(): Promise<void> {
     step("a hedge position is opened on chain", true, hedgeSig.slice(0, 12));
 
     // The coverage the route will derive: notional × local-per-USD.
-    const unit = Number(market.unitLabel.replace(/[^0-9.]/g, "")) || 1;
+    // A label such as "kARS" means 1,000 ARS, not 1. The public market
+    // response carries both the street rate and the USD price of one
+    // contract, whose product is the contract's local-currency unit.
+    const unit = Math.round((market.median ?? 0) * (market.unitPriceUsd ?? 0));
+    if (unit <= 0) throw new Error(`Cannot derive ${market.id}'s contract unit`);
     const localPerUsd = unit / (Number(hedgePrep.quote.effectivePriceE6) / 1e6);
     const covered = hedgePrep.quote.notionalUsdc * localPerUsd;
 
@@ -516,7 +522,12 @@ async function main(): Promise<void> {
         signature: closeSig,
         quoteToken: closeBody.quoteToken,
       });
-      step("the close is filed", closeFiled.status === 200, String(closeFiled.status));
+      const closeFiledBody = await json<{ error?: string; detail?: string }>(closeFiled);
+      step(
+        "the close is filed",
+        closeFiled.status === 200,
+        closeFiledBody.error ?? closeFiledBody.detail ?? String(closeFiled.status),
+      );
 
       const hedgeProof = await proveWallet(wallet, "hedge-history");
       const after = await post("/api/hedge/history", {

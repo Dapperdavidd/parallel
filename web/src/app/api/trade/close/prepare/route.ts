@@ -14,6 +14,7 @@ import { CEILINGS, readJson, route } from "@/lib/server/request";
 import { ok, reject } from "@/lib/server/respond";
 import { authoritySign } from "@/lib/server/signing";
 import { accountAddress, address, shape, text } from "@/lib/server/validate";
+import { sideOf } from "@/lib/side";
 
 /**
  * Prepare the close of whatever is actually open.
@@ -84,7 +85,11 @@ export const POST = route(
 
     const leg = openLegs[0]!;
     const closeSizeQ = -leg.basisPosQ;
-    const side = leg.basisPosQ > 0n ? ("long" as const) : ("short" as const);
+    // The quote describes the position being closed, not the inverse
+    // instruction we send to flatten it. A user-facing long is an engine
+    // negative leg; deriving this by hand reversed both sides and made every
+    // confirmed close fail history verification.
+    const side = sideOf(leg.basisPosQ);
 
     const transaction = new Transaction().add(
       ComputeBudgetProgram.setComputeUnitLimit({ units: 1_400_000 }),
