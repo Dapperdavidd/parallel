@@ -174,10 +174,25 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
         throw new Error(challenge.error ?? "Could not prove this wallet is yours");
       }
 
-      const { signature } = await signMessage({
-        message: new TextEncoder().encode(challenge.message),
-        wallet,
-      });
+      // Privy can expose the wallet address before its signing proxy is
+      // initialized. This happened in the real email-login journey: the
+      // automatic faucet attempt showed "Wallet proxy not initialized" even
+      // though the wallet and balance loaded. Retry only that transient
+      // signing state; the faucet request has not been sent yet.
+      let signature: Uint8Array | undefined;
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        try {
+          ({ signature } = await signMessage({
+            message: new TextEncoder().encode(challenge.message),
+            wallet,
+          }));
+          break;
+        } catch (error) {
+          if (!/wallet proxy not initialized/i.test(String(error)) || attempt === 3) throw error;
+          await new Promise((resolve) => setTimeout(resolve, 500 * (attempt + 1)));
+        }
+      }
+      if (!signature) throw new Error("Your Solana wallet is not ready");
       return { proof: challenge.token, signature: toBase64(signature) };
     },
     [wallets, walletAddress, signMessage],
