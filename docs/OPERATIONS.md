@@ -72,25 +72,49 @@ It needs the oracle authority keypair and, if you want history, the Supabase
 service role key. It does **not** need the web app, and the web app does not
 need it to serve — a stale index shows as stale rather than as an outage.
 
-The cloud target is Fly. The root `Dockerfile` and `fly.toml` run the keeper
-and signer as one always-on machine through `npm run cloud`; `/health` belongs
-to the signer and is the deployment health check. If either child exits, the
-supervisor stops the other and exits so Fly restarts the complete unit. Until
-that machine exists and its secrets are set, Render remains the live cloud
-process and the laptop supervisor is only a local fallback.
+**What is actually running today:** the keeper and signer are on a free
+**Render** web service at `parallel-staging.onrender.com`, started through
+`npm run cloud`, with the web app on **Vercel**. The laptop supervisor is a
+local fallback and nothing more. `fly.toml` is committed and unused — Fly is
+the prepared alternative, not the live host, and the runbook below says so.
 
-The current **$0 devnet fallback** is the existing free Render web service,
-kept warm by UptimeRobot monitor `804856180`. It makes a keyword request to
-`https://parallel-staging.onrender.com/health` every five minutes and opens an
-incident when `"ok":true` is absent; the owner's existing email contact receives
-the alert. The first cold check correctly caught a Render `502`, and the next
-scheduled check recovered to Up. This removes ordinary idle cold starts, not
-Render's free-tier limitations: Render may restart or suspend the service, and
-high service-initiated traffic can exhaust the free allowance. Treat the
-monitor as devnet availability, never as a production SLA.
+The service is kept warm by UptimeRobot monitor `804856180`, which makes a
+keyword request to `https://parallel-staging.onrender.com/health` every five
+minutes and opens an incident when `"ok":true` is absent. The owner's existing
+email contact receives the alert.
 
-Fly replaced Northflank, which blocked at card verification before a service
-could be created at all. Fly also needs a card — it is pay-as-you-go, about
+**What that keyword means changed on 2026-12-02, and it is the point of the
+monitor.** `/health` used to answer `{"ok":true}` whenever the HTTP server was
+listening. The keeper is a *separate child* of the same supervisor, so a keeper
+that had stopped measuring — or was measuring and failing every on-chain push —
+left the monitor green and the inbox quiet while every price on the exchange
+froze. `"ok":true` now requires all three of:
+
+- the index was written within **6 minutes** (three keeper measurement
+  intervals, the same threshold the trading gate uses — see
+  `src/lib/keeper-health.ts` and `web/src/lib/server/freshness.ts`);
+- a tick reached the chain within **25 minutes** (past two scheduled pushes,
+  since the keeper pushes on a 0.1% move or every ten minutes);
+- at least one market is tradable.
+
+Otherwise it answers **503** with a `problems` array naming what is wrong, and
+a `keeper` object carrying `lastTickAt`, `lastPushAt`, `lastPushTx`,
+`marketsTradable` and `marketsPaused`. An unreachable store is a fault, not an
+absence. The read is cached for 15 seconds — far below the thresholds it
+reports on, so the cache cannot hide a fault.
+
+`/api/ready` on the web side carries the same information for the app's own
+dependencies, including a separate `keeper` check. Neither endpoint can be
+green while prices are frozen, which was the whole failure.
+
+This removes ordinary idle cold starts, not Render's free-tier limitations:
+Render may restart or suspend the service, and high service-initiated traffic
+can exhaust the free allowance. Treat the monitor as devnet availability, never
+as a production SLA.
+
+Fly is the prepared upgrade from the free Render service, and would replace it
+rather than sit beside it. Northflank came before both and blocked at card
+verification before a service could be created at all. Fly also needs a card — it is pay-as-you-go, about
 $2.19/month for the smallest always-on machine and single-digit dollars at the
 1 GB `fly.toml` asks for; check fly.io/pricing, because RAM prices rose on
 2026-10-01. The reason to prefer it is `fly ssh console`: the four paused

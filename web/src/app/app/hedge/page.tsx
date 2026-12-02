@@ -249,10 +249,23 @@ export default function HedgePage() {
       <h1 style={{ fontSize: 36, letterSpacing: "-.035em", margin: "10px 0 8px" }}>
         Protect what your money is worth.
       </h1>
-      <p style={{ margin: "0 0 24px", color: "var(--ink2)", fontSize: 16, lineHeight: 1.6 }}>
-        Tell us what you hold and when you need it. We suggest one position that cancels out a
-        fall in your currency. No forms, no bank.
+      <p style={{ margin: "0 0 16px", color: "var(--ink2)", fontSize: 16, lineHeight: 1.6 }}>
+        Tell us what you hold and when you need it, and we size one position that gains roughly
+        what your savings lose if your currency falls. No forms, no bank.
       </p>
+      {/* The three things somebody must know before the table below reads as a
+          promise. Not in a details panel: a reader who only sees the outcome
+          table has been told the hedge works and not told what it needs from
+          them. */}
+      <div className="doc-note" style={{ margin: "0 0 24px" }}>
+        <b>This is a position, not a policy.</b> Three things follow from that.{" "}
+        <b>Nothing happens on your date</b> — a hedge does not settle or pay out by itself, and
+        we cannot send you money. <b>You have to close it</b> to turn the gain into a balance;
+        until you do, it moves with the market in both directions.{" "}
+        <b>It offsets, it does not guarantee.</b> The offset is approximate — the engine&apos;s
+        price is not exactly the index, costs come out of it, and a large enough move against the
+        position can liquidate it. The table below is arithmetic, not a quote.
+      </div>
 
       {/* Monitoring, such as it can be without sending anybody an email: a
           hedge has a date it was needed by, and nothing used to say when that
@@ -498,8 +511,8 @@ export default function HedgePage() {
               <th>{m.c} moves</th>
               <th>Your {m.c} is worth</th>
               <th>Without a hedge</th>
-              <th>Hedge pays</th>
-              <th>Net</th>
+              <th>Hedge gains</th>
+              <th>Net, before costs</th>
             </tr>
           </thead>
           <tbody>
@@ -528,7 +541,7 @@ export default function HedgePage() {
         A negative move means the {weakens} loses value against the dollar — the case you are
         protecting against.{" "}
         {hedgedShare >= 0.999
-          ? "The hedge is sized so the two columns cancel out."
+          ? "The hedge is sized so the two columns offset each other. They cancel exactly only in this arithmetic: in a real position the engine's price, the costs and the moment you close all move the net column off zero."
           : `This covers ${(hedgedShare * 100).toFixed(0)}% of what you hold, so the columns offset by that much and no more.`}
       </p>
 
@@ -552,6 +565,27 @@ export default function HedgePage() {
             <b>A move happens and stays.</b> The table is the value at a single moment, not a
             path. A currency that falls and recovers before your date leaves you roughly where
             you started, minus costs.
+          </li>
+          <li>
+            <b>Your date does nothing.</b> It is a note to you, not an instruction to us. No
+            settlement runs, no payment is made, and nothing closes automatically — we show the
+            date on this page and in your hedge list, and that is the whole mechanism.
+          </li>
+          <li>
+            <b>The gain is not yours until you close.</b> An open position is a running total
+            that can go back down. Closing returns your margin plus or minus what the position
+            made, in tUSDC, to the same wallet.
+          </li>
+          <li>
+            <b>It can be liquidated.</b> A hedge is opened at 1x, which makes this unlikely
+            rather than impossible: a large enough move against the position takes the margin
+            and ends the protection without warning. The terminal shows where that price sits
+            before you open anything.
+          </li>
+          <li>
+            <b>We do not know whether you were paid.</b> This page can say what a position
+            gained. It cannot say you saved money on a bill, because it has no idea what you
+            actually paid for anything — so it will not tell you an amount of naira you saved.
           </li>
           <li>
             <b>Costs are not in it.</b> No trading fee on devnet, and this deployment accrues no

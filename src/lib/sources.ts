@@ -13,12 +13,31 @@ import { fetchJson, mid, num, type FetchOpts } from "./http.js";
 
 export type SourceKind = "exchange" | "p2p";
 
+/**
+ * What the venue's price is actually denominated in.
+ *
+ * Every source Parallel reads is a **USDT** pair: `USDTNGN` on Luno,
+ * `asset=USDT` on Binance P2P, `baseCurrency=USDT` on OKX, the `cripto.usdt`
+ * leg on CriptoYa. So the index measures local currency per *tether*, and
+ * uses that as a proxy for the US dollar — which is what the street actually
+ * trades, and is the only quantity with enough liquidity to measure in these
+ * corridors at all.
+ *
+ * It is declared rather than inferred because the user-facing copy depends on
+ * it (`web/src/lib/denomination.ts`) and `test/sources.test.ts` holds the two
+ * together. A fiat-USD source would be welcome, and would have to say so here,
+ * which would fail that test and send somebody to update the disclosure.
+ */
+export type Denomination = "USDT" | "USD";
+
 export interface SourceDef {
   /** Stable id, used in the per-source breakdown and on the public index page. */
   id: string;
   label: string;
   market: string;
   kind: SourceKind;
+  /** What one unit of the quoted price buys. See `Denomination`. */
+  quotes: Denomination;
   url: string;
   /** Raw JSON -> local currency per 1 USDT. */
   parse: (json: unknown) => number;
@@ -47,7 +66,7 @@ const arr = (v: unknown, what: string): unknown[] => {
 
 /** Quidax (Nigeria). {"data":{"ticker":{"buy":"1449.54","sell":"1455.36"}}} */
 const quidax = (market: string, pair: string): SourceDef => ({
-  id: "quidax", label: "Quidax", market, kind: "exchange",
+  id: "quidax", label: "Quidax", market, kind: "exchange", quotes: "USDT",
   url: `https://app.quidax.io/api/v1/markets/tickers/${pair}`,
   parse: (j) => {
     const t = obj(obj(obj(j, "quidax").data, "quidax.data").ticker, "quidax.ticker");
@@ -57,7 +76,7 @@ const quidax = (market: string, pair: string): SourceDef => ({
 
 /** Luno. {"pair":"USDTNGN","bid":"1450.01","ask":"1450.02","status":"ACTIVE"} */
 const luno = (market: string, pair: string): SourceDef => ({
-  id: "luno", label: "Luno", market, kind: "exchange",
+  id: "luno", label: "Luno", market, kind: "exchange", quotes: "USDT",
   url: `https://api.luno.com/api/1/ticker?pair=${pair}`,
   parse: (j) => {
     const t = obj(j, "luno");
@@ -68,14 +87,14 @@ const luno = (market: string, pair: string): SourceDef => ({
 
 /** VALR (South Africa). {"bidPrice":"17.5493","askPrice":"17.5494"} */
 const valr = (market: string, pair: string): SourceDef => ({
-  id: "valr", label: "VALR", market, kind: "exchange",
+  id: "valr", label: "VALR", market, kind: "exchange", quotes: "USDT",
   url: `https://api.valr.com/v1/public/${pair}/marketsummary`,
   parse: (j) => { const t = obj(j, "valr"); return mid(t.bidPrice, t.askPrice, "valr"); },
 });
 
 /** Bitso (Mexico / Colombia). {"payload":{"bid":"19.079","ask":"19.081"}} */
 const bitso = (market: string, book: string): SourceDef => ({
-  id: "bitso", label: "Bitso", market, kind: "exchange",
+  id: "bitso", label: "Bitso", market, kind: "exchange", quotes: "USDT",
   url: `https://api.bitso.com/v3/ticker/?book=${book}`,
   parse: (j) => {
     const p = obj(obj(j, "bitso").payload, "bitso.payload");
@@ -85,7 +104,7 @@ const bitso = (market: string, book: string): SourceDef => ({
 
 /** BtcTurk. {"data":[{"bid":50.437,"ask":50.438}]} */
 const btcturk = (market: string, pair: string): SourceDef => ({
-  id: "btcturk", label: "BtcTurk", market, kind: "exchange",
+  id: "btcturk", label: "BtcTurk", market, kind: "exchange", quotes: "USDT",
   url: `https://api.btcturk.com/api/v2/ticker?pairSymbol=${pair}`,
   parse: (j) => {
     const rows = arr(obj(j, "btcturk").data, "btcturk.data");
@@ -96,21 +115,21 @@ const btcturk = (market: string, pair: string): SourceDef => ({
 
 /** WazirX (India). {"bidPrice":"103.41","askPrice":"103.98"} */
 const wazirx = (market: string, symbol: string): SourceDef => ({
-  id: "wazirx", label: "WazirX", market, kind: "exchange",
+  id: "wazirx", label: "WazirX", market, kind: "exchange", quotes: "USDT",
   url: `https://api.wazirx.com/sapi/v1/ticker/24hr?symbol=${symbol}`,
   parse: (j) => { const t = obj(j, "wazirx"); return mid(t.bidPrice, t.askPrice, "wazirx"); },
 });
 
 /** Coins.ph (Philippines). {"bidPrice":"63.76","askPrice":"63.77"} */
 const coinsph = (market: string, symbol: string): SourceDef => ({
-  id: "coinsph", label: "Coins.ph", market, kind: "exchange",
+  id: "coinsph", label: "Coins.ph", market, kind: "exchange", quotes: "USDT",
   url: `https://api.pro.coins.ph/openapi/quote/v1/ticker/bookTicker?symbol=${symbol}`,
   parse: (j) => { const t = obj(j, "coinsph"); return mid(t.bidPrice, t.askPrice, "coinsph"); },
 });
 
 /** CriptoYa (Argentina). Uses the USDT leg of the crypto dollar, not the blue. */
 const criptoya = (market: string): SourceDef => ({
-  id: "criptoya", label: "CriptoYa (USDT)", market, kind: "exchange",
+  id: "criptoya", label: "CriptoYa (USDT)", market, kind: "exchange", quotes: "USDT",
   url: "https://criptoya.com/api/dolar",
   note: "cripto.usdt leg; the blue rate is shown for context only",
   parse: (j) => {
@@ -121,7 +140,7 @@ const criptoya = (market: string): SourceDef => ({
 
 /** Binance spot via the public data mirror. {"bidPrice":"5.98330000","askPrice":"5.98340000"} */
 const binanceSpot = (market: string, symbol: string): SourceDef => ({
-  id: "binance_spot", label: "Binance spot", market, kind: "exchange",
+  id: "binance_spot", label: "Binance spot", market, kind: "exchange", quotes: "USDT",
   url: `https://data-api.binance.vision/api/v3/ticker/bookTicker?symbol=${symbol}`,
   parse: (j) => { const t = obj(j, "binance_spot"); return mid(t.bidPrice, t.askPrice, "binance_spot"); },
 });
@@ -132,7 +151,7 @@ const binanceSpot = (market: string, symbol: string): SourceDef => ({
  * mid to take. `data` is null for fiats Binance does not serve (e.g. NGN).
  */
 const binanceP2P = (market: string, fiat: string): SourceDef => ({
-  id: "binance_p2p", label: "Binance P2P", market, kind: "p2p",
+  id: "binance_p2p", label: "Binance P2P", market, kind: "p2p", quotes: "USDT",
   url: `https://www.binance.com/bapi/c2c/v1/public/c2c/agent/quote-price?fiat=${fiat}&asset=USDT&tradeType=BUY`,
   note: "indicative BUY quote, not an order book",
   parse: (j) => {
@@ -147,7 +166,7 @@ const binanceP2P = (market: string, fiat: string): SourceDef => ({
  * Ads come back ascending, so sell[0] is the best offer (PRD rule 2).
  */
 const okxP2P = (market: string, fiat: string): SourceDef => ({
-  id: "okx_p2p", label: "OKX P2P", market, kind: "p2p",
+  id: "okx_p2p", label: "OKX P2P", market, kind: "p2p", quotes: "USDT",
   url: `https://www.okx.com/v3/c2c/tradingOrders/books?quoteCurrency=${fiat}` +
     `&baseCurrency=USDT&side=sell&paymentMethod=all&userType=all`,
   note: "best sell offer from the public C2C book",

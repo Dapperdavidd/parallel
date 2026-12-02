@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { MARKETS } from "@/lib/mock";
+import { PROXY_PARAGRAPHS } from "@/lib/denomination";
 import { DocShell } from "../DocShell";
 
 export const metadata: Metadata = {
@@ -25,6 +26,12 @@ export default function PricesPage() {
           for {ngn.c} that is {ngn.src.join(", ")}.
         </li>
         <li>
+          <b>The dollar we measure is a tether.</b> Every venue above quotes a USDT pair,
+          because that is the dollar with a real market in these corridors. The number on
+          the screen is local currency per USDT, used as a proxy for the US dollar. See
+          below for what sits between the two.
+        </li>
+        <li>
           <b>We take the middle, not the average.</b> We sort the prices and take the
           median. One venue having a strange moment cannot drag the price around, which an
           average would allow.
@@ -47,6 +54,12 @@ export default function PricesPage() {
           more than 0.1%, the number is written to Solana where anyone can read it.
         </li>
       </ol>
+
+      <h2 className="doc-h">What &ldquo;USD&rdquo; means here</h2>
+      {PROXY_PARAGRAPHS.map((text) => (
+        <p key={text.slice(0, 32)}>{text}</p>
+      ))}
+
       <p>
         Every single calculation is stored with its per-source breakdown, so you can always
         see which venues produced a price and when.{" "}

@@ -1,0 +1,122 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  judgeKeeper,
+  MAX_PUSH_AGE_MS,
+  MAX_TICK_AGE_MS,
+} from "../src/lib/keeper-health.js";
+import type { StoredTick } from "../src/lib/store/index.js";
+
+/**
+ * The monitored endpoint answered `{"ok":true}` whenever the HTTP server was
+ * listening, and the uptime monitor matched on that keyword. The keeper runs
+ * beside the signer as a separate child, so a keeper that had stopped — or
+ * was measuring and failing every push — kept the monitor green while every
+ * price on the exchange froze. These fix the conditions it fails on.
+ */
+
+const NOW = Date.parse("2026-12-02T12:00:00.000Z");
+const ago = (ms: number): string => new Date(NOW - ms).toISOString();
+
+const tick = (over: Partial<StoredTick> = {}): StoredTick =>
+  ({
+    marketId: "USD/NGN",
+    ts: ago(60_000),
+    median: 1440,
+    unitPriceUsd: 0.000694,
+    official: 1366,
+    premium: 5.4,
+    status: "ok",
+    sourcesUsed: ["quidax", "luno"],
+    pushedTx: "sig",
+    pushedSlot: 1,
+    ...over,
+  }) as unknown as StoredTick;
+
+test("a working keeper is healthy", () => {
+  const health = judgeKeeper([tick()], 1, NOW);
+  assert.equal(health.ok, true);
+  assert.deepEqual(health.problems, []);
+  assert.equal(health.marketsTradable, 1);
+  assert.equal(health.lastTickAgeSeconds, 60);
+});
+
+test("a keeper that stopped writing is a fault, however good the last tick looked", () => {
+  // Status ok, price present, push recorded — and five hours old. This is the
+  // exact state that kept the monitor green.
+  const health = judgeKeeper([tick({ ts: ago(5 * 60 * 60_000) })], 1, NOW);
+  assert.equal(health.ok, false);
+  assert.ok(health.problems.some((p) => /no index write for 300 minutes/.test(p)), health.problems.join("; "));
+});
+
+test("one missed pass is not a fault", () => {
+  assert.equal(judgeKeeper([tick({ ts: ago(MAX_TICK_AGE_MS - 1_000) })], 1, NOW).ok, true);
+  assert.equal(judgeKeeper([tick({ ts: ago(MAX_TICK_AGE_MS + 1_000) })], 1, NOW).ok, false);
+});
+
+test("a keeper that measures but never pushes is a fault", () => {
+  // The index looks perfect and the engine's price stands still, which is the
+  // failure the index alone cannot show.
+  const health = judgeKeeper([tick({ pushedTx: null })], 1, NOW);
+  assert.equal(health.ok, false);
+  assert.ok(health.problems.some((p) => /ever reached the chain/.test(p)), health.problems.join("; "));
+});
+
+test("a quiet market may go a while without a push", () => {
+  // The keeper pushes on a 0.1% move or every ten minutes, so a stale push is
+  // only a fault well past the second scheduled one.
+  const recent = judgeKeeper(
+    [tick({ ts: ago(60_000) }), tick({ ts: ago(MAX_PUSH_AGE_MS - 60_000), pushedTx: "older" })],
+    2,
+    NOW,
+  );
+  assert.equal(recent.ok, true);
+});
+
+test("a push older than the budget is a fault", () => {
+  const health = judgeKeeper(
+    [tick({ ts: ago(MAX_PUSH_AGE_MS + 60_000), pushedTx: "ancient" })],
+    1,
+    NOW,
+  );
+  assert.equal(health.ok, false);
+  assert.ok(health.problems.some((p) => /no on-chain push/.test(p)), health.problems.join("; "));
+});
+
+test("every market paused is a fault even with a live keeper", () => {
+  const health = judgeKeeper(
+    [tick({ status: "paused_few_sources", median: null }), tick({ status: "paused_few_sources", median: null })],
+    2,
+    NOW,
+  );
+  assert.equal(health.ok, false);
+  assert.equal(health.marketsTradable, 0);
+  assert.equal(health.marketsPaused, 2);
+  assert.ok(health.problems.some((p) => /no market is tradable/.test(p)));
+});
+
+test("some markets paused is not a fault", () => {
+  // Four of thirteen paused is the normal state of this deployment.
+  const health = judgeKeeper(
+    [tick(), tick({ status: "paused_few_sources", median: null })],
+    2,
+    NOW,
+  );
+  assert.equal(health.ok, true);
+  assert.equal(health.marketsTradable, 1);
+  assert.equal(health.marketsPaused, 1);
+});
+
+test("an empty store is a fault, not a clean slate", () => {
+  const health = judgeKeeper([], 13, NOW);
+  assert.equal(health.ok, false);
+  assert.ok(health.problems.some((p) => /never been written/.test(p)));
+});
+
+test("the freshness budget matches the web app's", () => {
+  // The two halves are separate deployables and cannot import each other, so
+  // the number is duplicated. It must not drift: a monitor that tolerates
+  // more staleness than the trading gate would stay green while the app
+  // refused every trade.
+  assert.equal(MAX_TICK_AGE_MS, 6 * 60_000);
+});

@@ -1,6 +1,7 @@
 "use client";
 
 import { compactUsd, fmt } from "@/lib/mock";
+import { PROXY_SENTENCE, PROXY_SHORT } from "@/lib/denomination";
 import type { MarketView } from "@/lib/live";
 
 /**
@@ -132,9 +133,9 @@ export function MarketStats({ market }: { market: MarketView }) {
         kind={market.mark === null ? "sample" : stale ? "stale" : "measured"}
       />
       <Stat
-        label="Index"
+        label={`Index · ${PROXY_SHORT}`}
         value={fmt(market.px, market.dp)}
-        hint="Median of the street sources. The mark walks toward it."
+        hint={`Median of the street sources. The mark walks toward it. ${PROXY_SENTENCE}`}
         kind={priceKind}
       />
       <Stat
@@ -165,7 +166,11 @@ export function MarketStats({ market }: { market: MarketView }) {
         label="Street gap"
         value={gap === null ? "—" : `${gap >= 0 ? "+" : ""}${gap.toFixed(1)}%`}
         color="var(--amb)"
-        hint="How far the street price sits above the official rate."
+        hint={
+          "How far the street price sits above the official rate. A street USDT rate " +
+          "against a central bank's fiat USD rate — the gap is real, but it is not a " +
+          "pure fiat-to-fiat spread."
+        }
         kind={priceKind}
       />
       <Stat

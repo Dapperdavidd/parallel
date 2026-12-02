@@ -132,3 +132,29 @@ test("every source url is https", () => {
     );
   }
 });
+
+test("every source is a USDT pair, which is what the interface claims", () => {
+  // The user-facing copy in `web/src/lib/denomination.ts` says, in as many
+  // words, that every venue quotes USDT and that the headline premium is a
+  // street-USDT rate against an official fiat rate. If a fiat-USD source is
+  // ever added, that disclosure becomes wrong — so adding one has to break
+  // this test and send somebody to rewrite it.
+  for (const source of SOURCES) {
+    assert.equal(
+      source.quotes,
+      "USDT",
+      `${source.id} quotes ${source.quotes}. The index and its disclosure assume USDT ` +
+        "throughout: update web/src/lib/denomination.ts and the premium wording before " +
+        "relaxing this.",
+    );
+  }
+});
+
+test("every source declares a denomination at all", () => {
+  for (const source of SOURCES) {
+    assert.ok(
+      source.quotes === "USDT" || source.quotes === "USD",
+      `${source.id} has no usable denomination: ${String(source.quotes)}`,
+    );
+  }
+});

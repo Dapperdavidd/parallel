@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { AppLink } from "@/components/AppLink";
 import { DocShell } from "../DocShell";
 
 export const metadata: Metadata = {
@@ -45,9 +46,9 @@ export default function AboutPage() {
       </p>
 
       <div className="doc-cta">
-        <Link href="/app/trade" className="btn btn-pri" style={{ height: 50, padding: "0 26px" }}>
+        <AppLink href="/app/trade" className="btn btn-pri" style={{ height: 50, padding: "0 26px" }}>
           Open the app
-        </Link>
+        </AppLink>
         <Link href="/open-index" className="btn btn-ghost" style={{ height: 50, padding: "0 22px" }}>
           See the live index
         </Link>

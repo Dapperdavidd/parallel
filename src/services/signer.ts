@@ -36,7 +36,9 @@ import { resolve } from "node:path";
 import { Keypair } from "@solana/web3.js";
 import { Turnkey } from "@turnkey/sdk-server";
 import { TurnkeySigner } from "@turnkey/solana";
+import { keeperHealth, type KeeperHealth } from "../lib/keeper-health.js";
 import { loadRegistry, type Registry } from "../lib/registry.js";
+import { openStore } from "../lib/store/index.js";
 import { refusalReason } from "../lib/signer-policy.js";
 import { stayAlive } from "../lib/stay-alive.js";
 
@@ -166,6 +168,49 @@ function macMatches(presented: string | undefined, expected: string): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
+/**
+ * Keeper health, read at most once every fifteen seconds.
+ *
+ * A health endpoint has to be cheap enough to be hit often and honest enough
+ * to be worth hitting. Fifteen seconds is far below the six-minute threshold
+ * it reports on, so the cache cannot hide a fault, and it keeps a monitor (or
+ * a restart loop) from turning the probe into load on the database.
+ *
+ * A read that throws is a fault, not an absence: answering "ok" because the
+ * store is unreachable would be the same mistake one layer along.
+ */
+let healthCache: { at: number; value: KeeperHealth } | null = null;
+const HEALTH_CACHE_MS = 15_000;
+
+async function healthNow(registry: Registry): Promise<KeeperHealth> {
+  const now = Date.now();
+  if (healthCache && now - healthCache.at < HEALTH_CACHE_MS) return healthCache.value;
+  try {
+    const value = await keeperHealth(
+      openStore(),
+      registry.markets.map((market) => market.id),
+      now,
+    );
+    healthCache = { at: now, value };
+    return value;
+  } catch (error) {
+    return {
+      ok: false,
+      problems: [
+        `the index store is unreachable: ${error instanceof Error ? error.message : "unknown"}`,
+      ],
+      lastTickAt: null,
+      lastTickAgeSeconds: null,
+      lastPushAt: null,
+      lastPushAgeSeconds: null,
+      lastPushTx: null,
+      marketsTradable: 0,
+      marketsTotal: registry.markets.length,
+      marketsPaused: 0,
+    };
+  }
+}
+
 async function handle(
   request: IncomingMessage,
   response: ServerResponse,
@@ -174,7 +219,33 @@ async function handle(
   backend: KeyBackend,
 ): Promise<void> {
   if (request.url === "/health") {
-    send(response, 200, { ok: true, markets: registry.markets.length, keyBackend: backend });
+    /**
+     * What the uptime monitor watches, so it has to fail on what matters.
+     *
+     * This used to answer `{"ok":true}` whenever the HTTP server was
+     * listening. The keeper is a separate child of the same supervisor, so a
+     * keeper that had stopped measuring, or was measuring and failing every
+     * push, kept the monitor green and the inbox quiet while every price on
+     * the exchange froze. The monitor keyword is `"ok":true`; it now means the
+     * index is being written, something is reaching the chain, and at least
+     * one market could be traded.
+     */
+    const health = await healthNow(registry);
+    send(response, health.ok ? 200 : 503, {
+      ok: health.ok,
+      problems: health.problems,
+      markets: registry.markets.length,
+      keyBackend: backend,
+      keeper: {
+        lastTickAt: health.lastTickAt,
+        lastTickAgeSeconds: health.lastTickAgeSeconds,
+        lastPushAt: health.lastPushAt,
+        lastPushAgeSeconds: health.lastPushAgeSeconds,
+        lastPushTx: health.lastPushTx,
+        marketsTradable: health.marketsTradable,
+        marketsPaused: health.marketsPaused,
+      },
+    });
     return;
   }
   if (request.method !== "POST" || request.url !== "/sign") {

@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import Link from "next/link";
+import { AppLink } from "@/components/AppLink";
 import { fmt, MARKETS, MARKETS_MEASURED_LABEL, premium } from "@/lib/mock";
 import { DocShell, H3 } from "../DocShell";
 import { FAUCET_USDC_TARGET } from "@/lib/faucet";
@@ -49,9 +49,9 @@ export default function FaqPage() {
       <H3>Which currencies can I trade?</H3>
       <p>
         Thirteen at launch: {MARKETS.map((m) => m.c).join(", ")}.{" "}
-        <Link href="/app/markets" className="doc-link">
+        <AppLink href="/app/markets" className="doc-link">
           See them all →
-        </Link>
+        </AppLink>
       </p>
 
       <H3>When is mainnet?</H3>

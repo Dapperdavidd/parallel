@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { AppLink } from "@/components/AppLink";
 import { MARKETS, MARKETS_MEASURED_LABEL, fmt, premium } from "@/lib/mock";
 import { DocShell } from "./DocShell";
 import { DOC_GROUPS } from "./nav";
@@ -32,7 +33,7 @@ export default function StartHerePage() {
         official rate said <b className="mono">{fmt(ngn.off, ngn.dp)}</b> — a gap of{" "}
         <b>{premium(ngn).toFixed(1)}%</b>. Banks and brokers quote the official number.
         Parallel quotes the real one. For today&apos;s figure, measured in the last two
-        minutes, see <Link href="/app/markets">the market board</Link>.
+        minutes, see <AppLink href="/app/markets">the market board</AppLink>.
       </p>
       <p>
         Parallel lets you do two things with that: <b>trade</b> the dollar against your
