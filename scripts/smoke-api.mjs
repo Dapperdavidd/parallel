@@ -425,6 +425,174 @@ freshIdentity();
   check("a caller past the ceiling is refused", limited);
 }
 
+// ------------------------------------------------------- hedges are private --
+freshIdentity();
+{
+  /**
+   * `GET /api/hedge?wallet=…` used to answer with any wallet's protected
+   * amounts and payment dates. These prove it is gone and that the route that
+   * replaced it will not answer without the wallet's own signature.
+   */
+  const victim = Keypair.generate();
+  const attacker = Keypair.generate();
+
+  const old = await get(`/api/hedge?wallet=${victim.publicKey.toBase58()}`);
+  check(
+    "the unauthenticated hedge read is gone",
+    old.status === 404 || old.status === 405,
+    String(old.status),
+  );
+
+  const naked = await post("/api/hedge/history", { wallet: victim.publicKey.toBase58() });
+  check("hedge history refuses a request with no proof", naked.status >= 400, String(naked.status));
+
+  const challenged = await post("/api/auth/challenge", {
+    wallet: attacker.publicKey.toBase58(),
+    purpose: "hedge-history",
+  });
+  const challenge = await json(challenged);
+
+  // The attacker signs their own challenge correctly, then asks for somebody
+  // else's records with it.
+  const stolen = await post("/api/hedge/history", {
+    wallet: victim.publicKey.toBase58(),
+    proof: challenge.token,
+    signature: walletSign(attacker, challenge.message).toString("base64"),
+  });
+  check(
+    "one wallet cannot read another wallet's hedges",
+    stolen.status === 403,
+    String(stolen.status),
+  );
+
+  const own = await post("/api/hedge/history", {
+    wallet: attacker.publicKey.toBase58(),
+    proof: challenge.token,
+    signature: walletSign(attacker, challenge.message).toString("base64"),
+  });
+  check("a wallet can read its own hedges", own.status === 200, String(own.status));
+  if (own.status === 200) {
+    const body = await json(own);
+    check("hedge history reports what is still open", body.openCoverage !== undefined);
+    check(
+      "a wallet with no hedges is protected by nothing, not by a total",
+      body.openCoverage?.local === 0,
+      JSON.stringify(body.openCoverage),
+    );
+  }
+
+  const faucetChallenge = await json(
+    await post("/api/auth/challenge", {
+      wallet: attacker.publicKey.toBase58(),
+      purpose: "faucet",
+    }),
+  );
+  const crossPurpose = await post("/api/hedge/history", {
+    wallet: attacker.publicKey.toBase58(),
+    proof: faucetChallenge.token,
+    signature: walletSign(attacker, faucetChallenge.message).toString("base64"),
+  });
+  check(
+    "a faucet proof cannot be spent on hedge history",
+    crossPurpose.status === 403,
+    String(crossPurpose.status),
+  );
+}
+
+// ------------------------------------------------- freshness is enforced --
+freshIdentity();
+{
+  /**
+   * Age, not just source health. Every market the board reports as accepting
+   * positions must also be reporting itself fresh, and the quote route must
+   * agree with the board — they read one definition, and a disagreement here
+   * means they have drifted apart again.
+   */
+  const board = await json(await get("/api/markets"));
+  const rows = board.markets ?? [];
+  check(
+    "the board reports freshness for every market",
+    rows.length > 0 && rows.every((row) => typeof row.fresh === "boolean"),
+  );
+  check(
+    "no market accepts positions on a price it calls stale",
+    rows.every((row) => !row.acceptingPositions || row.fresh),
+    JSON.stringify(
+      rows.filter((row) => row.acceptingPositions && !row.fresh).map((row) => row.id),
+    ),
+  );
+  check(
+    "a market that is not accepting positions says why",
+    rows.every((row) => row.acceptingPositions || typeof row.pausedBecause === "string"),
+  );
+
+  const open = rows.find((row) => row.acceptingPositions);
+  if (!open) {
+    skip("the quote route agrees with the board about tradability", "no market is open");
+  } else {
+    const quoted = await json(
+      await post("/api/trade/quote", {
+        marketId: open.id,
+        side: "long",
+        marginUsdc: 100,
+        leverage: 1,
+      }),
+    );
+    check(
+      "the quote route agrees with the board about tradability",
+      quoted.tradable === true,
+      `${open.id}: ${quoted.blockedBecause ?? "no reason given"}`,
+    );
+    check("a quote states how old its price is", typeof quoted.priceAgeSeconds === "number");
+    check(
+      "a quote states the age at which it would stop trading",
+      typeof quoted.maxAgeSeconds === "number" && quoted.maxAgeSeconds > 0,
+    );
+    check(
+      "a quote's price is inside its own freshness limit",
+      quoted.priceAgeSeconds <= quoted.maxAgeSeconds,
+      `${quoted.priceAgeSeconds}s of ${quoted.maxAgeSeconds}s`,
+    );
+  }
+
+  const paused = rows.find((row) => !row.acceptingPositions);
+  if (!paused) {
+    skip("a paused market cannot be quoted", "every market is open");
+  } else {
+    const refused = await json(
+      await post("/api/trade/quote", {
+        marketId: paused.id,
+        side: "long",
+        marginUsdc: 100,
+        leverage: 1,
+      }),
+    );
+    check(
+      "a paused market cannot be quoted",
+      refused.tradable !== true,
+      `${paused.id} quoted as tradable`,
+    );
+  }
+}
+
+// ---------------------------------------------- readiness knows the keeper --
+freshIdentity();
+{
+  const ready = await json(await get("/api/ready"));
+  const named = (ready.checks ?? []).map((entry) => entry.name);
+  check("readiness checks the keeper separately", named.includes("keeper"), named.join(","));
+  check(
+    "readiness reports when the index was last written",
+    typeof ready.lastIndexWriteAt === "string" || ready.lastIndexWriteAt === null,
+  );
+  const keeper = (ready.checks ?? []).find((entry) => entry.name === "keeper");
+  check(
+    "a ready deployment has a live keeper",
+    ready.ready !== true || keeper?.ok === true,
+    JSON.stringify(keeper),
+  );
+}
+
 console.log(
   `\n${passed} passed, ${failed} failed${skipped > 0 ? `, ${skipped} skipped` : ""}\n`,
 );
