@@ -60,6 +60,7 @@ export function TradeView() {
     indexFrom: null,
     through: null,
     behindSeconds: null,
+    behindBuckets: null,
   });
   // Only update when something actually changed: the chart reports on every
   // data pass, and a new object each time would re-render in a loop.
@@ -69,7 +70,8 @@ export function TradeView() {
         prev.mode === next.mode &&
         prev.indexFrom === next.indexFrom &&
         prev.through === next.through &&
-        prev.behindSeconds === next.behindSeconds
+        prev.behindSeconds === next.behindSeconds &&
+        prev.behindBuckets === next.behindBuckets
           ? prev
           : next,
       ),
@@ -84,9 +86,14 @@ export function TradeView() {
    * price line — which reads as continuous history. The active bar is now
    * brought up to the newest measurement, so this should normally be silent;
    * when it is not, the gap gets named rather than smoothed over.
+   *
+   * Measured in whole buckets, not seconds. A bar's opening time is up to one
+   * bucket older than the measurement inside it by definition, so a seconds
+   * threshold fired on every healthy hourly chart — which is how a warning
+   * becomes furniture.
    */
   const behind =
-    source.behindSeconds !== null && source.behindSeconds > 300 && source.through !== null
+    source.behindBuckets !== null && source.behindBuckets >= 1 && source.through !== null
       ? `chart through ${new Date(source.through).toLocaleString(undefined, {
           dateStyle: "medium",
           timeStyle: "short",
@@ -185,9 +192,15 @@ export function TradeView() {
             onSource={onSource}
             markQuote={m.mark}
           />
-          <BottomPanel market={m} />
         </section>
 
+        {/* Siblings of the chart rather than children of it, so the layout can
+            put them in any order. On a phone the order has to be chart →
+            ticket → positions: the audit found the ticket sitting below both
+            the chart and a five-tab positions panel, which on a 400px screen
+            is most of a second scroll away from the price somebody just looked
+            at. Grid areas in design.css do the reordering. */}
+        <BottomPanel market={m} />
         <TradesFeed market={m} />
         <TradeTicket market={m} />
       </div>

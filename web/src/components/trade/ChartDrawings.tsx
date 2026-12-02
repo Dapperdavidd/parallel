@@ -220,6 +220,16 @@ export function ChartDrawings({
   const [selected, setSelected] = useState<string | null>(null);
   const [confirmingClear, setConfirmingClear] = useState(false);
   const [shown, setShown] = useState(true);
+  /**
+   * Whether the toolbar is expanded. Only meaningful on a phone.
+   *
+   * Eleven tools across the top of the chart, scrolling sideways, still sat
+   * *over* the candles — on a 400px screen that is a band across the only part
+   * of the picture worth looking at, and it intercepted the touches meant for
+   * the chart. Collapsed to one button by default; CSS reveals the rest above
+   * 860px, where there is room for them and no reason to hide them.
+   */
+  const [toolsOpen, setToolsOpen] = useState(false);
 
   // The frame loop and the DOM listeners read the live values from refs, so
   // neither has to be rebuilt when any of them changes.
@@ -664,7 +674,30 @@ export function ChartDrawings({
           </div>
         </div>
       )}
-      <div className="chart-tools" role="toolbar" aria-label="Chart drawing tools">
+      <div
+        className={toolsOpen ? "chart-tools is-open" : "chart-tools"}
+        role="toolbar"
+        aria-label="Chart drawing tools"
+      >
+        {/* The handle. Hidden above 860px, where the tools are always out. */}
+        <button
+          type="button"
+          className="chart-tools-handle"
+          aria-expanded={toolsOpen}
+          aria-label={toolsOpen ? "Hide drawing tools" : "Show drawing tools"}
+          title={toolsOpen ? "Hide drawing tools" : "Drawing tools"}
+          onClick={() => setToolsOpen((open) => !open)}
+        >
+          <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden>
+            <path
+              d="M2 14l1-3.5L10.5 3a1.5 1.5 0 0 1 2.1 0l.4.4a1.5 1.5 0 0 1 0 2.1L5.5 13 2 14z"
+              stroke="currentColor"
+              strokeWidth="1.2"
+              fill="none"
+              strokeLinejoin="round"
+            />
+          </svg>
+        </button>
         {TOOLS.map((t) => (
           <button
             key={t.tool}

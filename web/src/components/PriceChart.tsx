@@ -49,6 +49,20 @@ export interface ChartSource {
   through: string | null;
   /** Seconds between the newest bar and the newest measurement we hold. */
   behindSeconds: number | null;
+  /**
+   * How many whole buckets the newest bar is behind the newest measurement.
+   *
+   * Seconds alone cannot answer "is this chart current", and reading them that
+   * way was a bug worth recording: a bar's *opening* time is up to one bucket
+   * older than the measurement inside it by definition, so an hourly chart
+   * updating perfectly showed up as 3,000 seconds behind and the caption
+   * warned about it on every healthy load. A warning that fires constantly is
+   * one people learn to scroll past.
+   *
+   * Zero means the newest measurement is inside the newest bar, which is what
+   * current means for a candle series.
+   */
+  behindBuckets: number | null;
 }
 
 /** PRD F6 asks for five timeframes. */
@@ -513,12 +527,15 @@ export function PriceChart({
 
     const newestBar = data.length > 0 ? (data[data.length - 1]!.time as number) : null;
     const measuredAt = feed?.at ? Math.floor(new Date(feed.at).getTime() / 1000) : null;
+    const behindSeconds =
+      newestBar === null || measuredAt === null ? null : Math.max(0, measuredAt - newestBar);
     onSource?.({
       mode,
       indexFrom: real.length > 0 ? real[0]!.openTs : null,
       through: newestBar === null ? null : new Date(newestBar * 1000).toISOString(),
-      behindSeconds:
-        newestBar === null || measuredAt === null ? null : Math.max(0, measuredAt - newestBar),
+      behindSeconds,
+      behindBuckets:
+        behindSeconds === null ? null : Math.floor(behindSeconds / STEP_SECONDS[timeframe]),
     });
     candles.setData(
       data.map((c) => ({

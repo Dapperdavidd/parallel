@@ -621,12 +621,18 @@ body{font-family:var(--font-geist),Geist,system-ui,sans-serif}
   width:26px;height:26px;border-radius:6px;color:var(--ink3);font-size:13px;line-height:1}
 .chart-zoom button:hover{background:#ffffff0f;color:var(--ink)}
 
+/* The handle only exists on a phone. */
+.chart-tools-handle{display:none}
+
 @media (max-width:860px){
-  /* A column of eleven tools is taller than the chart on a phone; across the
-     top, scrolling sideways, it stays out of the candles. */
-  .chart-tools{flex-direction:row;left:6px;right:6px;top:6px;gap:1px;overflow-x:auto;
-    scrollbar-width:none}
+  /* Eleven tools in a row across the top still sat over the candles and ate
+     the touches meant for them. One button, and the row appears on demand. */
+  .chart-tools{flex-direction:row;left:6px;top:6px;right:auto;gap:1px;
+    overflow-x:auto;scrollbar-width:none;max-width:calc(100% - 12px)}
   .chart-tools::-webkit-scrollbar{display:none}
+  .chart-tools-handle{display:flex}
+  .chart-tools:not(.is-open)>:not(.chart-tools-handle){display:none}
+  .chart-tools.is-open{right:6px}
   .chart-zoom{right:58px;bottom:30px}
 }
 
@@ -962,8 +968,20 @@ body{font-family:var(--font-geist),Geist,system-ui,sans-serif}
   50%{box-shadow:0 0 0 5px rgba(46,189,133,.05)}
 }
 
-/* Body: chart | trades | ticket */
-.tbody{flex:1;display:grid;grid-template-columns:minmax(0,1fr) 260px 300px;min-height:0}
+/* Body: chart over positions | trades | ticket.
+   Named areas rather than source order, because the phone needs a different
+   order from the desktop and the positions panel used to be nested inside the
+   chart column where no media query could move it. */
+.tbody{flex:1;display:grid;min-height:0;
+  grid-template-columns:minmax(0,1fr) 260px 300px;
+  grid-template-rows:minmax(0,1fr) auto;
+  grid-template-areas:
+    "chart positions-filler ticket"
+    "positions positions-filler ticket"}
+.tbody>.tchart{grid-area:chart}
+.tbody>.bpanel{grid-area:positions}
+.tbody>.feed{grid-area:positions-filler}
+.tbody>.ticket{grid-area:ticket}
 .tchart{display:flex;flex-direction:column;min-width:0;min-height:0}
 .tchart .chart-wrap{flex:1 1 auto;min-height:260px}
 
@@ -1043,11 +1061,36 @@ body{font-family:var(--font-geist),Geist,system-ui,sans-serif}
 .atop{gap:10px}
 .acct{height:34px}
 
-@media (max-width:1180px){.tbody{grid-template-columns:minmax(0,1fr) 290px}.feed{display:none}}
+@media (max-width:1180px){
+  /* The trades feed is the first thing to go: it is context, not a control. */
+  .tbody{grid-template-columns:minmax(0,1fr) 290px;
+    grid-template-areas:"chart ticket" "positions ticket"}
+  .feed{display:none}
+}
 @media (max-width:860px){
-  .tbody{display:block}.tchart{min-height:70vh}.ticket{border-left:0;border-top:1px solid var(--ln);overflow:visible}
+  /* One column, and the order that matters: price, then the thing you came to
+     do, then what you already hold. */
+  .tbody{grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto auto;
+    grid-template-areas:"chart" "ticket" "positions"}
+  .ticket{border-left:0;border-top:1px solid var(--ln);overflow:visible}
+
+  /* The chart was 70vh — on a 400px-wide phone that is the whole first screen
+     for a picture, with every control below the fold. Tall enough to read a
+     trend, short enough that the ticket is reachable without a scroll on most
+     handsets. */
+  .tchart{min-height:0}
+  .tchart .chart-wrap{flex:0 0 auto;height:min(42vh,320px);min-height:220px}
+
   .tf{overflow-x:auto;scrollbar-width:none;padding:8px 10px}.tf::-webkit-scrollbar{display:none}
   .tf button{flex:none}.chart-caption{display:none}
+
+  /* Five tabs at 13px with 12px of padding each overflow a 400px screen, so
+     they were squeezing into something unreadable. Let them scroll. */
+  .bpanel{max-height:none;min-height:0}
+  .bpanel-tabs{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;
+    -webkit-overflow-scrolling:touch}
+  .bpanel-tabs::-webkit-scrollbar{display:none}
+  .bpanel-tabs button{flex:0 0 auto;padding:10px 10px}
 }
 
 /* The stats strip on a phone.

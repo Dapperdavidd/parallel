@@ -2,7 +2,7 @@
  * Run an expression in the page and print what it returns. For the questions a
  * screenshot cannot answer — computed colours, counts, text content.
  *
- *   node scripts/eval.mjs <url> '<expression>' [--state=<json>]
+ *   node scripts/eval.mjs <url> '<expression>' [--state=<json>] [--width=390]
  */
 
 import { spawn } from "node:child_process";
@@ -14,6 +14,15 @@ const flags = args.filter((a) => a.startsWith("--"));
 const pos = args.filter((a) => !a.startsWith("--"));
 const [URL_, EXPR] = pos;
 const STATE = flags.find((f) => f.startsWith("--state="))?.slice(8);
+/**
+ * Viewport width. Desktop by default, because most questions are desktop ones.
+ *
+ * It was fixed at 1512, which made this tool unable to answer anything about a
+ * phone — and the phone layout is where the awkward questions are. Height
+ * follows a tall handset so a long page is measurable in one pass.
+ */
+const WIDTH = Number(flags.find((f) => f.startsWith("--width="))?.slice(8) ?? 1512);
+const HEIGHT = WIDTH < 700 ? 844 : 900;
 
 const PORT = 9226;
 const CHROME = chromePath();
@@ -54,7 +63,12 @@ const send = (method, params = {}) =>
   new Promise((res) => { const n = ++id; pending.set(n, res); ws.send(JSON.stringify({ id: n, method, params })); });
 
 await send("Page.enable");
-await send("Emulation.setDeviceMetricsOverride", { width: 1512, height: 900, deviceScaleFactor: 1, mobile: false });
+await send("Emulation.setDeviceMetricsOverride", {
+  width: WIDTH,
+  height: HEIGHT,
+  deviceScaleFactor: 1,
+  mobile: WIDTH < 700,
+});
 
 if (STATE) {
   await send("Page.navigate", { url: new URL(URL_).origin + "/" });
