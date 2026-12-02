@@ -756,3 +756,71 @@ export async function lastPricedTick(marketId: string): Promise<LastPrice | null
   }
   return null;
 }
+
+// ------------------------------------------------------------ schema check --
+
+/**
+ * Do the tables this app writes to actually exist?
+ *
+ * Found the hard way. `/api/ready` reported a healthy deployment while
+ * `/api/faucet` answered 500 to every request, because `faucet_claims` had
+ * never been created in the live database — so no new wallet could be funded
+ * and nobody could take their first position. Readiness checked that the store
+ * *answered*, which it did: `index_ticks` was there, and that was the only
+ * table it touched.
+ *
+ * A missing table is a deployment step somebody skipped
+ * (`src/lib/store/schema.sql`, OPERATIONS.md step 1), and it is silent until a
+ * user hits the one path that needs it. So readiness asks directly.
+ *
+ * Reported rather than fatal: a missing `faucet_claims` stops onboarding but
+ * does not stop a funded wallet trading, and taking the whole deployment to
+ * 503 would say something untrue. See the `required` flag in the ready route.
+ */
+export const REQUIRED_TABLES = [
+  "markets",
+  "index_ticks",
+  "candles",
+  "trades",
+  "hedges",
+  "faucet_claims",
+] as const;
+
+export interface SchemaReport {
+  /** Tables the database does not have. Empty when the schema is applied. */
+  missing: string[];
+  /** Null when there is no database configured, so nothing was checked. */
+  checked: boolean;
+}
+
+export async function schemaReport(): Promise<SchemaReport> {
+  const client = db();
+  if (!client) return { missing: [], checked: false };
+
+  const results = await Promise.all(
+    REQUIRED_TABLES.map(async (table) => {
+      /**
+       * One row, not a `head` request.
+       *
+       * The first version of this used `select("*", { head: true })`, which
+       * answers **204 with no error** for a table that does not exist — so the
+       * probe cheerfully reported `faucet_claims` present while the faucet was
+       * answering 500 to every request with "Could not find the table". The
+       * error only surfaces on a request that would return rows. Measured
+       * against the live database before trusting it.
+       */
+      const { error } = await client.from(table).select("*").limit(1);
+      if (!error) return null;
+      // PGRST205 is PostgREST's "not in the schema cache"; 42P01 is Postgres's
+      // own undefined_table, which arrives when the REST layer is bypassed.
+      // Anything else is a live fault worth surfacing as itself.
+      const missing =
+        error.code === "PGRST205" ||
+        error.code === "42P01" ||
+        /could not find the table|does not exist|schema cache/i.test(error.message);
+      return missing ? (table as string) : null;
+    }),
+  );
+
+  return { missing: results.filter((table): table is string => table !== null), checked: true };
+}

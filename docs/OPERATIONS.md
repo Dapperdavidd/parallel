@@ -237,6 +237,34 @@ on the exchange while `/health` kept answering.
    source question from the live host at any time, which is the one check that
    could not be run from here.
 
+### Verifying the trading path end to end
+
+```bash
+npm run journey                                 # a brand-new wallet
+npm run journey -- --wallet=wallets/trader.json  # reuse one
+npm run journey -- --keep                        # leave the position open
+```
+
+Drives the whole signed-in journey against a running server and devnet: prove
+the wallet, fund it, open a position account, quote, prepare, sign, confirm,
+file, read it back from history and from the chain, open a hedge, refuse a
+hedge that overclaims its coverage, read the hedge back under proof, close, and
+confirm the closed position stops counting as coverage. Every signature is
+printed; the keypair is written to `out/` (gitignored).
+
+**It does not cover Privy's email login or the embedded wallet's key export.**
+Those need a mailbox and a person, and a raw keypair stands in for them — so a
+green run says the server and the chain agree, not that signing in works.
+
+`scripts/smoke-api.mjs` is the fast suite and asserts refusals; this asserts
+that the happy path completes. Run the smoke pass on every change and this one
+before a release.
+
+**Currently blocked.** The faucet answers 500 because `faucet_claims` is
+missing from the live database, so no wallet can be funded and nothing
+downstream runs. `/api/ready` reports it under `schema`. Apply
+`src/lib/store/schema.sql` (idempotent) and it should complete.
+
 ### The four paused markets are one blocked host
 
 Measured on 2026-11-27 with `npm run egress:check`:

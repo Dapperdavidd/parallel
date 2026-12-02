@@ -1,5 +1,5 @@
 import { Connection } from "@solana/web3.js";
-import { latestTicks, listMarkets } from "@/lib/server/data";
+import { latestTicks, listMarkets, schemaReport } from "@/lib/server/data";
 import { mode, rpcUrl } from "@/lib/server/env";
 import { keeperFreshness, openable } from "@/lib/server/freshness";
 import { CEILINGS, route } from "@/lib/server/request";
@@ -46,6 +46,19 @@ interface Check {
   name: string;
   ok: boolean;
   detail: string;
+  /**
+   * Whether `ready` depends on this one.
+   *
+   * Added because not every fault is the same fault. A missing `faucet_claims`
+   * table stops a new user getting test funds — which it did, silently, while
+   * this probe reported the deployment healthy — but it does not stop a funded
+   * wallet trading. Answering 503 would say trading is unavailable, which
+   * would be untrue, and a status page that cries wolf gets ignored.
+   *
+   * So the three dependencies a trade needs gate `ready`; everything else is
+   * reported, and sets `degraded`.
+   */
+  required: boolean;
 }
 
 async function within<T>(work: Promise<T>, label: string): Promise<T> {
@@ -80,9 +93,10 @@ export const GET = route("ready", { ceiling: CEILINGS.read, sameOrigin: false },
       name: "registry",
       ok: markets.length > 0,
       detail: `${markets.length} markets configured`,
+      required: true,
     });
   } catch (error) {
-    checks.push({ name: "registry", ok: false, detail: describe(error) });
+    checks.push({ name: "registry", ok: false, detail: describe(error), required: true });
   }
 
   let keeperDetail = "not reached";
@@ -99,6 +113,7 @@ export const GET = route("ready", { ceiling: CEILINGS.read, sameOrigin: false },
       name: "index",
       ok: liveMarkets > 0,
       detail: `${liveMarkets} of ${totalMarkets || ticks.size} markets tradable`,
+      required: true,
     });
 
     const keeper = keeperFreshness(all);
@@ -115,21 +130,49 @@ export const GET = route("ready", { ceiling: CEILINGS.read, sameOrigin: false },
         .filter((tick) => tick.pushedTx)
         .sort((a, b) => (a.ts < b.ts ? 1 : a.ts > b.ts ? -1 : 0))[0]?.pushedTx ?? null;
   } catch (error) {
-    checks.push({ name: "index", ok: false, detail: describe(error) });
+    checks.push({ name: "index", ok: false, detail: describe(error), required: true });
     keeperDetail = describe(error);
   }
-  checks.push({ name: "keeper", ok: keeperOk, detail: keeperDetail });
+  checks.push({ name: "keeper", ok: keeperOk, detail: keeperDetail, required: true });
 
   try {
     const slot = await within(new Connection(rpcUrl(), "confirmed").getSlot("confirmed"), "devnet");
-    checks.push({ name: "devnet", ok: slot > 0, detail: `slot ${slot}` });
+    checks.push({ name: "devnet", ok: slot > 0, detail: `slot ${slot}`, required: true });
   } catch (error) {
-    checks.push({ name: "devnet", ok: false, detail: describe(error) });
+    checks.push({ name: "devnet", ok: false, detail: describe(error), required: true });
   }
 
-  const ready = checks.every((check) => check.ok);
+  /**
+   * The tables this app writes to.
+   *
+   * `faucet_claims` was missing from the live database and nothing noticed:
+   * readiness was green, and every faucet request answered 500, so no new
+   * wallet could be funded. A skipped deployment step
+   * (`src/lib/store/schema.sql`) is invisible until a user hits the one path
+   * that needs it.
+   */
+  try {
+    const schema = await within(schemaReport(), "the database schema");
+    checks.push({
+      name: "schema",
+      ok: schema.missing.length === 0,
+      detail: !schema.checked
+        ? "no database configured; using local files"
+        : schema.missing.length === 0
+          ? "every table present"
+          : `missing: ${schema.missing.join(", ")} — apply src/lib/store/schema.sql`,
+      required: false,
+    });
+  } catch (error) {
+    checks.push({ name: "schema", ok: false, detail: describe(error), required: false });
+  }
+
+  const ready = checks.every((check) => !check.required || check.ok);
+  const degraded = checks.some((check) => !check.required && !check.ok);
   const body = {
     ready,
+    /** True when something is wrong that does not stop a trade. */
+    degraded,
     mode: mode(),
     /** Markets a position could be opened on right now — not merely stored. */
     marketsLive: liveMarkets,
