@@ -10,6 +10,11 @@
  *   npm run crank:recover -- --market=USD/NGN --dry-run   # plan only
  *   npm run crank:recover -- --market=USD/NGN             # do it
  *   npm run crank:recover -- --market=<address>           # any market
+ *   npm run crank:recover -- --market=USD/NGN --max-seconds=60
+ *
+ * `--max-seconds` stops after a bounded run and reports the rate achieved. A
+ * backlog this size is worth measuring before committing to, and a partial run
+ * leaves a smaller gap and nothing else changed.
  *
  * **What this does and does not touch.** It sends `PermissionlessCrank` and
  * nothing else. It moves no collateral, closes no position, writes no
@@ -47,6 +52,9 @@ const CRANKS_PER_TX = 16;
 const args = process.argv.slice(2);
 const dryRun = args.includes("--dry-run");
 const wanted = args.find((a) => a.startsWith("--market="))?.slice("--market=".length);
+const maxSeconds = Number(
+  args.find((a) => a.startsWith("--max-seconds="))?.slice("--max-seconds=".length) ?? Infinity,
+);
 if (!wanted) throw new Error("pass --market=USD/NGN or --market=<address>");
 
 const conn = getConnection();
@@ -93,11 +101,15 @@ async function read(): Promise<State> {
  * rather than writing a second, looser scan.
  */
 async function marketPortfolio(): Promise<PublicKey> {
-  const found = await discoverMarketPortfolios(conn, {
-    id: label,
-    market: marketKey.toBase58(),
-    assetIndex,
-  } as RegistryEntry);
+  const found = await withRetry(
+    () =>
+      discoverMarketPortfolios(conn, {
+        id: label,
+        market: marketKey.toBase58(),
+        assetIndex,
+      } as RegistryEntry),
+    `find a portfolio on ${label}`,
+  );
   const first = found[0];
   if (!first) throw new Error(`no portfolio exists on ${label} to crank against`);
   return first;
@@ -156,8 +168,34 @@ console.log(`\n  cranking against ${DIM}${portfolio.toBase58()}${OFF}\n`);
  */
 const target = start.currentSlot;
 
-/** How many transactions to keep in flight. */
-const WINDOW = 24;
+/**
+ * How many transactions to keep in flight.
+ *
+ * Measured on devnet: 24 confirmed in parallel gives about 5 cranks a second.
+ * Raising it trades a longer tail per window for more work in flight.
+ */
+const WINDOW = 64;
+
+/**
+ * Fire a window of cranks and wait for them to confirm.
+ *
+ * Confirmation is not optional here, however tempting it looks. Skipping it
+ * and firing without waiting was measured at **16 to 30 cranks landing out of
+ * 1,024 fired**, with a third of the sends rejected outright: devnet drops
+ * unconfirmed transactions under any load. The confirmed path is slower per
+ * transaction and lands far more work per minute, which is the only rate that
+ * counts.
+ */
+async function fireWindow(count: number): Promise<number> {
+  const results = await Promise.all(
+    Array.from({ length: count }, () =>
+      send(conn, [admin], crankTx(), { label: `settle ${label}` })
+        .then(() => true)
+        .catch(() => false),
+    ),
+  );
+  return results.filter(Boolean).length;
+}
 
 let landed = 0;
 let failures = 0;
@@ -169,43 +207,68 @@ const crankTx = (): TransactionInstruction[] =>
     ixCrank(admin.publicKey, marketKey, portfolio, { assetIndex, nowSlot: target }),
   );
 
+/**
+ * Devnet RPC drops connections, and this run takes an hour and a half.
+ *
+ * An unhandled fetch failure two minutes in loses nothing but the process —
+ * the gap is smaller and the chain is consistent — but it also means nobody
+ * can start this and walk away, which is the only sensible way to run it.
+ * Every window is therefore survivable: a failure backs off and retries
+ * rather than ending the run.
+ */
+let consecutiveFailures = 0;
+
 while (state.gap > 0n) {
-  // Stop short of the tail: the last few hundred slots are handled below,
-  // where the target has to track `slot_last` rather than sit far above it.
-  const remaining = Number(state.gap);
-  const inFlight: Promise<boolean>[] = [];
-  const batches = Math.min(WINDOW, Math.ceil(remaining / (CRANKS_PER_TX * 10)));
+  try {
+    // Stop short of the tail: the last few hundred slots are handled below,
+    // where the target has to track `slot_last` rather than sit far above it.
+    const remaining = Number(state.gap);
+    const batches = Math.min(WINDOW, Math.ceil(remaining / (CRANKS_PER_TX * 10)));
+    const accepted = await fireWindow(batches);
+    landed += accepted;
+    failures += batches - accepted;
 
-  for (let i = 0; i < batches; i += 1) {
-    inFlight.push(
-      send(conn, [admin], crankTx(), { label: `settle ${label}` })
-        .then(() => true)
-        .catch(() => false),
+    // Give the cluster a moment to apply what was just fired before asking
+    // what moved; otherwise the window reads its own state too early and
+    // concludes nothing happened.
+    await new Promise((resolve) => setTimeout(resolve, 2_000));
+    const previous = state.slotLast;
+    state = await read();
+    consecutiveFailures = 0;
+    void previous;
+    const moved = state.slotLast - previous;
+    const rate = (landed * CRANKS_PER_TX) / Math.max(1, (Date.now() - began) / 1000);
+    console.log(
+      `  ${DIM}gap ${String(state.gap).padStart(9)} · +${moved} slots · ` +
+        `${rate.toFixed(0)} cranks/s · ~${Math.round(Number(state.gap) / 10 / Math.max(1, rate) / 60)} min left` +
+        `${failures > 0 ? ` · ${failures} failed` : ""}${OFF}`,
     );
-  }
-  const results = await Promise.all(inFlight);
-  for (const ok of results) {
-    if (ok) landed += 1;
-    else failures += 1;
-  }
 
-  const previous = state.slotLast;
-  state = await read();
-  const moved = state.slotLast - previous;
-  const rate = (landed * CRANKS_PER_TX) / Math.max(1, (Date.now() - began) / 1000);
-  console.log(
-    `  ${DIM}gap ${String(state.gap).padStart(9)} · +${moved} slots · ` +
-      `${rate.toFixed(0)} cranks/s · ~${Math.round(Number(state.gap) / 10 / Math.max(1, rate) / 60)} min left` +
-      `${failures > 0 ? ` · ${failures} failed` : ""}${OFF}`,
-  );
-
-  if (moved === 0n) {
-    console.log(`  ${RED}no progress in a full window — stopping rather than spinning${OFF}`);
-    break;
-  }
-  if (failures > landed + 50) {
-    console.log(`  ${RED}too many failures — stopping${OFF}`);
-    break;
+    if ((Date.now() - began) / 1000 >= maxSeconds) {
+      console.log(`  ${AMBER}--max-seconds reached — stopping here${OFF}`);
+      break;
+    }
+    if (moved === 0n) {
+      console.log(`  ${RED}no progress in a full window — stopping rather than spinning${OFF}`);
+      break;
+    }
+  } catch (error) {
+    consecutiveFailures += 1;
+    const wait = Math.min(30_000, 2_000 * consecutiveFailures);
+    console.log(
+      `  ${AMBER}window failed (${consecutiveFailures}): ` +
+        `${(error as Error).message.split("\n")[0]!.slice(0, 70)} — retrying in ${wait / 1000}s${OFF}`,
+    );
+    if (consecutiveFailures >= 10) {
+      console.log(`  ${RED}ten windows in a row failed — stopping${OFF}`);
+      break;
+    }
+    await new Promise((resolve) => setTimeout(resolve, wait));
+    try {
+      state = await read();
+    } catch {
+      // Keep the last known state and try the next window anyway.
+    }
   }
 }
 

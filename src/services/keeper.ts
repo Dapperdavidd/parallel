@@ -278,6 +278,10 @@ export async function discoverMarketPortfolios(
       { dataSize: PORTFOLIO_ACCOUNT_LEN },
       { memcmp: { offset: 16, bytes: entry.market } },
     ],
+    // Only the keys are used. Without this the RPC ships every matching
+    // portfolio in full — kilobytes each — which is slow enough on devnet to
+    // time the whole call out once a market has a few traders.
+    dataSlice: { offset: 0, length: 0 },
   });
   return accounts.map((account) => account.pubkey);
 }
