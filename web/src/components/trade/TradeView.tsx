@@ -58,6 +58,7 @@ export function TradeView() {
   const [source, setSource] = useState<ChartSource>({
     mode: "sample",
     indexFrom: null,
+    missingSpans: 0,
     through: null,
     behindSeconds: null,
     behindBuckets: null,
@@ -69,6 +70,7 @@ export function TradeView() {
       setSource((prev) =>
         prev.mode === next.mode &&
         prev.indexFrom === next.indexFrom &&
+        prev.missingSpans === next.missingSpans &&
         prev.through === next.through &&
         prev.behindSeconds === next.behindSeconds &&
         prev.behindBuckets === next.behindBuckets
@@ -179,6 +181,9 @@ export function TradeView() {
               {behind ? <strong style={{ color: "var(--warn, #E0A33A)" }}>{behind}</strong> : null}
               {behind ? " · " : null}
               {base}
+              {source.missingSpans > 0
+                ? ` · ${source.missingSpans} unmeasured time ${source.missingSpans === 1 ? "gap" : "gaps"}`
+                : null}
             </span>
           </div>
 
