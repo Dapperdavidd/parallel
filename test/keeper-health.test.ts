@@ -141,3 +141,39 @@ test("the loss-stale problem names which markets", () => {
 test("no loss-stale market leaves a healthy keeper healthy", () => {
   assert.equal(judgeKeeper([tick()], 1, NOW, []).ok, true);
 });
+
+test("a push older than the latest tick still counts as a push", () => {
+  // The defect this pins: the keeper writes an index tick every two minutes
+  // and pushes on a 0.1% move or every ten, so the newest tick usually has no
+  // pushedTx. Judging pushes from the latest ticks alone reported "no tick has
+  // ever reached the chain" on a healthy keeper — a 503 on the endpoint the
+  // uptime monitor watches, every few minutes.
+  const health = judgeKeeper(
+    [tick({ pushedTx: null })],
+    1,
+    NOW,
+    [],
+    { ts: ago(4 * 60_000), tx: "an-older-push" },
+  );
+  assert.equal(health.ok, true, health.problems.join("; "));
+  assert.equal(health.lastPushTx, "an-older-push");
+  assert.equal(health.lastPushAgeSeconds, 240);
+});
+
+test("no push anywhere in the window is still a fault", () => {
+  const health = judgeKeeper([tick({ pushedTx: null })], 1, NOW, [], null);
+  assert.equal(health.ok, false);
+  assert.ok(health.problems.some((p) => /ever reached the chain/.test(p)));
+});
+
+test("an explicit push that has aged out is still reported stale", () => {
+  const health = judgeKeeper(
+    [tick()],
+    1,
+    NOW,
+    [],
+    { ts: ago(MAX_PUSH_AGE_MS + 60_000), tx: "ancient" },
+  );
+  assert.equal(health.ok, false);
+  assert.ok(health.problems.some((p) => /no on-chain push/.test(p)));
+});

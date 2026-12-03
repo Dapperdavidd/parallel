@@ -106,6 +106,18 @@ export function judgeKeeper(
   marketsTotal: number,
   now: number = Date.now(),
   lossStale: string[] = [],
+  /**
+   * The newest tick that reached the chain, found over a wider window than
+   * `ticks`.
+   *
+   * It has to come from outside, because `ticks` is the latest tick per market
+   * and a push is sparser than a tick: the keeper writes an index tick every
+   * two minutes and pushes on a 0.1% move or every ten. So the latest tick
+   * usually carries no `pushedTx` at all, and scanning only those reported
+   * "no tick has ever reached the chain" on a perfectly healthy keeper — a
+   * 503 on the endpoint UptimeRobot watches, every few minutes.
+   */
+  lastPush: { ts: string; tx: string } | null = null,
 ): KeeperHealth {
   const problems: string[] = [];
 
@@ -121,7 +133,7 @@ export function judgeKeeper(
 
     if (lastTickAt === null || at > new Date(lastTickAt).getTime()) lastTickAt = tick.ts;
 
-    if (tick.pushedTx) {
+    if (lastPush === null && tick.pushedTx) {
       if (lastPushAt === null || at > new Date(lastPushAt).getTime()) {
         lastPushAt = tick.ts;
         lastPushTx = tick.pushedTx;
@@ -132,6 +144,11 @@ export function judgeKeeper(
     const priced = tick.status === "ok" && tick.median !== null;
     if (priced && fresh) tradable += 1;
     if (!priced) paused += 1;
+  }
+
+  if (lastPush !== null) {
+    lastPushAt = lastPush.ts;
+    lastPushTx = lastPush.tx;
   }
 
   const tickAge = ageMs(lastTickAt, now);
@@ -179,15 +196,33 @@ export async function keeperHealth(
   now: number = Date.now(),
   lossStale: string[] = [],
 ): Promise<KeeperHealth> {
-  const ticks = await Promise.all(
-    marketIds.map((id) => store.latestTick(id).catch(() => null)),
+  /**
+   * Two windows, because the two questions have different cadences.
+   *
+   * Freshness is about the newest tick per market. A push is sparser — a 0.1%
+   * move or ten minutes — so finding the newest one needs a look back over
+   * several ticks, not just the last. Thirty covers an hour at the two-minute
+   * cadence, comfortably past the twenty-five-minute push budget.
+   */
+  const windows = await Promise.all(
+    marketIds.map((id) => store.recentTicks(id, 30).catch(() => [] as StoredTick[])),
   );
-  return judgeKeeper(
-    ticks.filter((tick): tick is StoredTick => tick !== null),
-    marketIds.length,
-    now,
-    lossStale,
-  );
+
+  const latest: StoredTick[] = [];
+  let lastPush: { ts: string; tx: string } | null = null;
+  for (const window of windows) {
+    if (window.length === 0) continue;
+    const newest = window.reduce((best, tick) => (tick.ts > best.ts ? tick : best));
+    latest.push(newest);
+    for (const tick of window) {
+      if (!tick.pushedTx) continue;
+      if (lastPush === null || tick.ts > lastPush.ts) {
+        lastPush = { ts: tick.ts, tx: tick.pushedTx };
+      }
+    }
+  }
+
+  return judgeKeeper(latest, marketIds.length, now, lossStale, lastPush);
 }
 
 // ------------------------------------------------------------ loss-stale --
