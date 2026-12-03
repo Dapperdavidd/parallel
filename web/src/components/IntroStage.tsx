@@ -210,6 +210,9 @@ export function IntroStage() {
                   <AppLink href="/app/trade" className="btn btn-light" style={{ height: 50, padding: "0 26px" }}>
                     Start trading
                   </AppLink>
+                  <AppLink href="/app/hedge" className="btn btn-glass" style={{ height: 50, padding: "0 22px" }}>
+                    Protect a payment
+                  </AppLink>
                   <Link href="/docs" className="btn btn-glass" style={{ height: 50, padding: "0 22px" }}>
                     How it works
                   </Link>

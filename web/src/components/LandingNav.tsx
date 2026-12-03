@@ -9,6 +9,7 @@ const LINKS: [string, string][] = [
   ["/#markets", "Markets"],
   ["/#features", "Product"],
   ["/app/trade", "Trade"],
+  ["/app/hedge", "Protect"],
 ];
 
 /**

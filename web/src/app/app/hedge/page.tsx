@@ -244,27 +244,31 @@ export default function HedgePage() {
   };
 
   return (
-    <div className="page" style={{ maxWidth: 820 }}>
-      <span style={{ fontSize: 12, letterSpacing: ".1em", color: "var(--amb)" }}>HEDGE MODE</span>
+    <div className="page hedge-page" style={{ maxWidth: 820 }}>
+      <span style={{ fontSize: 12, letterSpacing: ".1em", color: "var(--amb)" }}>PROTECT</span>
       <h1 style={{ fontSize: 36, letterSpacing: "-.035em", margin: "10px 0 8px" }}>
         Protect what your money is worth.
       </h1>
       <p style={{ margin: "0 0 16px", color: "var(--ink2)", fontSize: 16, lineHeight: 1.6 }}>
         Tell us what you hold and when you need it, and we size one position that gains roughly
-        what your savings lose if your currency falls. No forms, no bank.
+        what your savings lose if your currency falls. No bank required.
       </p>
       {/* The three things somebody must know before the table below reads as a
           promise. Not in a details panel: a reader who only sees the outcome
           table has been told the hedge works and not told what it needs from
           them. */}
-      <div className="doc-note" style={{ margin: "0 0 24px" }}>
-        <b>This is a position, not a policy.</b> Three things follow from that.{" "}
-        <b>Nothing happens on your date</b> — a hedge does not settle or pay out by itself, and
-        we cannot send you money. <b>You have to close it</b> to turn the gain into a balance;
-        until you do, it moves with the market in both directions.{" "}
-        <b>It offsets, it does not guarantee.</b> The offset is approximate — the engine&apos;s
-        price is not exactly the index, costs come out of it, and a large enough move against the
-        position can liquidate it. The table below is arithmetic, not a quote.
+      <div className="doc-note hedge-disclosure" style={{ margin: "0 0 24px" }}>
+        <b>This is a position, not insurance.</b> Nothing settles on your date; you must close
+        the position yourself. Its value can fall or liquidate, and the offset is approximate.
+        <details>
+          <summary>Read the risks behind the example</summary>
+          <p>
+            A hedge does not pay out by itself, and Parallel cannot send you money. Until you
+            close it, the position moves in both directions. The engine&apos;s price is not exactly
+            the index, costs come out of the result, and a large move against the position can
+            liquidate it. The table below is arithmetic, not a quote.
+          </p>
+        </details>
       </div>
 
       {/* Monitoring, such as it can be without sending anybody an email: a
@@ -291,6 +295,7 @@ export default function HedgePage() {
                   type="button"
                   className="closebtn"
                   disabled={closing !== ""}
+                  aria-label={`Close ${h.marketId} protection`}
                   onClick={() => closeHedge(h.marketId)}
                 >
                   {closing === h.marketId ? "Closing…" : "Close it"}
@@ -299,8 +304,8 @@ export default function HedgePage() {
             ))}
           </ul>
           <span>
-            A hedge does not expire by itself. Closing it returns the margin and ends the
-            protection.
+            A hedge does not expire by itself. Closing it ends the protection; its collateral
+            stays in your on-chain portfolio.
           </span>
         </div>
       )}
@@ -409,10 +414,10 @@ export default function HedgePage() {
             disabled={busy || (signedIn && blocked !== "")}
           >
             {!signedIn
-              ? "Sign in / Sign up to hedge"
+              ? "Sign in / Sign up to protect"
               : busy
                 ? "Opening on devnet…"
-                : "Turn on hedge"}
+                : "Turn on protection"}
           </button>
           <span style={{ fontSize: 12, color: "var(--ink3)", lineHeight: 1.5 }}>
             {signedIn && blocked ? blocked : "One tap. You can close it at any time."}
@@ -486,6 +491,7 @@ export default function HedgePage() {
                         type="button"
                         className="closebtn"
                         disabled={closing !== ""}
+                        aria-label={`Close ${h.marketId} protection`}
                         onClick={() => closeHedge(h.marketId)}
                       >
                         {closing === h.marketId ? "Closing…" : "Close"}
@@ -498,7 +504,7 @@ export default function HedgePage() {
           </div>
           <p style={{ fontSize: 13, color: "var(--ink3)", marginTop: 10 }}>
             Each row is a confirmed devnet position. Closing one here ends the protection and
-            returns its margin.
+            leaves its collateral in the on-chain portfolio.
           </p>
         </>
       )}
@@ -573,8 +579,8 @@ export default function HedgePage() {
           </li>
           <li>
             <b>The gain is not yours until you close.</b> An open position is a running total
-            that can go back down. Closing returns your margin plus or minus what the position
-            made, in tUSDC, to the same wallet.
+            that can go back down. Closing settles the gain or loss in tUSDC inside your
+            on-chain portfolio. The app cannot return that collateral to your wallet yet.
           </li>
           <li>
             <b>It can be liquidated.</b> A hedge is opened at 1x, which makes this unlikely

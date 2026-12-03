@@ -76,6 +76,8 @@ svg{flex:none}
 .mtable{border-radius:24px;background:#0F0F11;overflow-x:auto;text-align:left}
 .mrow{display:grid;grid-template-columns:minmax(220px,2.2fr) minmax(80px,.8fr) minmax(110px,1fr) minmax(110px,1fr) minmax(110px,1fr) minmax(130px,1fr);align-items:center;gap:16px;padding:20px 28px;border-top:1px solid var(--ln);min-width:900px}
 a.mrow:hover{background:#ffffff06}
+.market-row-link{display:inline-flex;align-items:center;gap:12px;min-width:0;color:var(--ink)}
+.market-row-link:hover b{text-decoration:underline;text-underline-offset:3px}
 .mrow.head{border-top:none;padding:22px 28px 14px;font-size:12px;letter-spacing:.08em;color:var(--ink3)}
 
 /* A landing illustration says so, so a made-up balance cannot read as a
@@ -973,8 +975,8 @@ body{font-family:var(--font-geist-sans),Geist,system-ui,sans-serif}
    order from the desktop and the positions panel used to be nested inside the
    chart column where no media query could move it. */
 .tbody{flex:1;display:grid;min-height:0;
-  grid-template-columns:minmax(0,1fr) 260px 300px;
-  grid-template-rows:minmax(0,1fr) auto;
+  grid-template-columns:minmax(0,1fr) 280px 320px;
+  grid-template-rows:minmax(340px,1fr) clamp(220px,30vh,320px);
   grid-template-areas:
     "chart positions-filler ticket"
     "positions positions-filler ticket"}
@@ -1011,7 +1013,7 @@ body{font-family:var(--font-geist-sans),Geist,system-ui,sans-serif}
 .liq-link{font-size:11.5px;color:var(--pri-t);padding:2px 0 8px}
 
 /* Docked bottom panel */
-.bpanel{border-top:1px solid var(--ln);display:flex;flex-direction:column;min-height:170px;max-height:38%;min-width:0}
+.bpanel{border-top:1px solid var(--ln);display:flex;flex-direction:column;min-height:0;min-width:0}
 .bpanel-tabs{display:flex;gap:2px;padding:0 10px;border-bottom:1px solid var(--ln)}
 .bpanel-tabs button{border:none;background:none;padding:10px 12px;font-size:13px;color:var(--ink3)}
 .bpanel-tabs button.on{color:var(--ink);box-shadow:inset 0 -2px 0 var(--pri)}
@@ -1057,6 +1059,11 @@ body{font-family:var(--font-geist-sans),Geist,system-ui,sans-serif}
 .btn-add{height:34px;padding:0 13px;font-size:13px;gap:6px;border-radius:9px;
   background:#2EBD8518;border:1px solid #2EBD8555;color:var(--up)}
 .btn-add:hover{background:#2EBD8526;border-color:#2EBD8588}
+.collateral-notice{margin:14px 0 0;color:var(--ink2);font-size:13px;line-height:1.5;max-width:65ch}
+.hedge-disclosure details{margin-top:8px}
+.hedge-disclosure summary{cursor:pointer;color:var(--pri-t);font-size:13px}
+.hedge-disclosure details p{margin:8px 0 0;font-size:13px;line-height:1.55}
+@media (max-width:620px){.hedge-page{padding-top:20px}}
 
 .atop{gap:10px}
 .acct{height:34px}
@@ -1313,7 +1320,8 @@ body{font-family:var(--font-geist-sans),Geist,system-ui,sans-serif}
   .doc-body{font-size:16px}
 }
 
-.idx-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:16px;margin-top:8px}
+.idx-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:16px;margin-top:8px}
+@media (max-width:380px){.lnav .brand span{display:none}}
 .idx-card{border:1px solid var(--ln);border-radius:18px;background:var(--s1);padding:16px;
   display:flex;flex-direction:column;gap:9px;font-size:13.5px}
 .idx-head{display:flex;align-items:center;gap:10px}

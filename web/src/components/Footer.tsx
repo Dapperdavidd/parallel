@@ -60,10 +60,10 @@ export function Footer() {
             Site
           </h2>
           <div>
-            <h3>Trade</h3>
+            <h3>Get started</h3>
+            <Link href="/app/trade" prefetch={false}>Trade</Link>
+            <Link href="/app/hedge" prefetch={false}>Protect a payment</Link>
             <Link href="/app/markets" prefetch={false}>Markets</Link>
-            <Link href="/app/trade?m=NGN" prefetch={false}>USD/NGN</Link>
-            <Link href="/app/hedge" prefetch={false}>Hedge mode</Link>
           </div>
           <div>
             <h3>Docs</h3>
@@ -92,6 +92,13 @@ export function Footer() {
           <span>
             <b className="tile-t">Start trading</b>
             <span className="tile-sub">13 markets on devnet</span>
+          </span>
+        </Link>
+        <Link href="/app/hedge" prefetch={false} className="tile">
+          <TileIcon d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" stroke="#A1A1A6" />
+          <span>
+            <b className="tile-t">Protect a payment</b>
+            <span className="tile-sub">A separate hedge flow</span>
           </span>
         </Link>
         <Link href="/open-index" className="tile">

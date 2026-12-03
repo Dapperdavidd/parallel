@@ -13,7 +13,7 @@ import { fmt } from "@/lib/mock";
 const TABS = [
   ["trade", "Trade"],
   ["markets", "Markets"],
-  ["hedge", "Hedge"],
+  ["hedge", "Protect"],
   ["portfolio", "Portfolio"],
 ] as const;
 
@@ -90,7 +90,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <span className="av" />
           </Link>
         ) : (
-          <Link href="/signin" className="btn btn-light" style={{ height: 38, padding: "0 16px", fontSize: 14 }}>
+          <Link href={`/signin?next=${encodeURIComponent(path)}`} className="btn btn-light" style={{ height: 38, padding: "0 16px", fontSize: 14 }}>
             Connect
           </Link>
         )}

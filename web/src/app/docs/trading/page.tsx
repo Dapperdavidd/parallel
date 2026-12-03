@@ -88,9 +88,13 @@ export default function TradingPage() {
         You do still pay Solana. Every trade is a transaction, and your wallet pays the
         network fee for it — about 0.000005 SOL at devnet&apos;s standard rate. Your first
         trade also sets up a position account, which holds roughly 0.066 SOL as rent;
-        that is a deposit rather than a charge and comes back if the account is closed.
+        that is a deposit rather than a charge; the current app does not provide a way to
+        return collateral to your wallet.
         Devnet SOL is free from the faucet, so this costs nothing real, but your balance
         does move and we would rather you saw it here first.
+      </p>
+      <p className="doc-note">
+        Deposits and trading are live on devnet. Returning collateral to your wallet isn&apos;t implemented yet.
       </p>
     </DocShell>
   );

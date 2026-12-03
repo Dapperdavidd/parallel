@@ -33,19 +33,14 @@ const gapOf = (m: MarketView): number => (m.off > 0 ? (m.px / m.off - 1) * 100 :
 /** Live first, then beta, then anything paused. */
 const statusRank = (m: MarketView): number => (m.paused ? 2 : m.st === "Live" ? 0 : 1);
 
-function Star({ on, onClick }: { on: boolean; onClick: () => void }) {
+function Star({ on, onClick, market }: { on: boolean; onClick: () => void; market: string }) {
   return (
     <button
       type="button"
       className={on ? "star on" : "star"}
-      aria-label={on ? "Remove from starred" : "Add to starred"}
+      aria-label={`${on ? "Remove" : "Add"} USD/${market} ${on ? "from" : "to"} starred markets`}
       aria-pressed={on}
-      onClick={(event) => {
-        // The row is a link; starring must not navigate.
-        event.preventDefault();
-        event.stopPropagation();
-        onClick();
-      }}
+      onClick={onClick}
     >
       <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden>
         <path
@@ -81,7 +76,7 @@ function SortHeader({
       className={active ? "msort on" : "msort"}
       onClick={() => onSort(column)}
       style={align === "right" ? { justifyContent: "flex-end" } : undefined}
-      aria-sort={active ? (direction === 1 ? "ascending" : "descending") : "none"}
+      aria-label={`Sort by ${label}${active ? `, ${direction === 1 ? "ascending" : "descending"}` : ""}`}
     >
       {label}
       <i aria-hidden>{active ? (direction === 1 ? "↑" : "↓") : ""}</i>
@@ -173,6 +168,9 @@ export default function MarketsPage() {
             </p>
           )}
         </div>
+        <Link href="/app/hedge" className="btn btn-ghost" style={{ marginLeft: "auto" }}>
+          Protect a payment
+        </Link>
         <input
           className="inp"
           style={{ maxWidth: 280 }}
@@ -219,16 +217,18 @@ export default function MarketsPage() {
           const gap = gapOf(m);
           return (
             <div key={m.c} className="mgroup">
-              <Link className="mrow" href={`/app/trade?m=${m.c}`}>
+              <div className="mrow">
                 <span style={{ display: "flex", alignItems: "center", gap: 12 }}>
-                  <Star on={ready && isFavourite(m.c)} onClick={() => toggle(m.c)} />
-                  <CurrencyBadge m={m} />
-                  <span style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-                    <b style={{ fontWeight: 500 }}>USD/{m.c}</b>
-                    <span style={{ fontSize: 13, color: "var(--ink3)" }}>
-                      {m.name} · {m.reg}
+                  <Star market={m.c} on={ready && isFavourite(m.c)} onClick={() => toggle(m.c)} />
+                  <Link className="market-row-link" href={`/app/trade?m=${m.c}`}>
+                    <CurrencyBadge m={m} />
+                    <span style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                      <b style={{ fontWeight: 500 }}>USD/{m.c}</b>
+                      <span style={{ fontSize: 13, color: "var(--ink3)" }}>
+                        {m.name} · {m.reg}
+                      </span>
                     </span>
-                  </span>
+                  </Link>
                 </span>
                 <span className="mono">{m.lev}x</span>
                 {/* Three kinds of price, said apart. A paused market used to
@@ -278,7 +278,7 @@ export default function MarketsPage() {
                 <span style={{ display: "flex", justifyContent: "flex-end" }}>
                   <StatusPill m={m} paused={m.paused} reason={m.pausedBecause} />
                 </span>
-              </Link>
+              </div>
               {/* Why, not just that. A red pill with no explanation is the
                   thing people complain about on every venue. */}
               {m.paused && m.pausedBecause && (

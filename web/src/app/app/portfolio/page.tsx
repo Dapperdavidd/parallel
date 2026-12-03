@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useId, useMemo, useState } from "react";
 import { compactUsd, fmt } from "@/lib/mock";
 import { localQuote, openLots, positionRisk } from "@/lib/portfolio";
 import { buildStatement, downloadStatement } from "@/lib/statement";
@@ -42,6 +42,7 @@ function Action({
   onClick?: () => void;
   disabled?: boolean;
 }) {
+  const hintId = useId();
   return (
     <span className="act-wrap">
       <button
@@ -49,10 +50,11 @@ function Action({
         className={`act${primary ? " act-primary" : ""}`}
         onClick={onClick}
         disabled={disabled}
+        aria-describedby={hintId}
       >
         {label}
       </button>
-      <span className="act-hint" role="tooltip">{hint}</span>
+      <span className="act-hint" role="tooltip" id={hintId}>{hint}</span>
     </span>
   );
 }
@@ -165,7 +167,7 @@ export default function PortfolioPage() {
         <p style={{ color: "var(--ink2)" }}>
           One login. We create or open your wallet automatically.
         </p>
-        <Link className="btn btn-light" href="/signin" style={{ marginTop: 12 }}>
+        <Link className="btn btn-light" href="/signin?next=%2Fapp%2Fportfolio" style={{ marginTop: 12 }}>
           Sign in / Sign up
         </Link>
       </div>
@@ -216,11 +218,6 @@ export default function PortfolioPage() {
             }}
           />
           <Action
-            label="Send"
-            hint="Send tUSDC to another Parallel username or a Solana address."
-            disabled
-          />
-          <Action
             label="Receive"
             hint="Copy your wallet address so someone can send you tUSDC."
             onClick={() => {
@@ -231,6 +228,10 @@ export default function PortfolioPage() {
             }}
           />
         </div>
+
+        <p className="collateral-notice">
+          Deposits and trading are live on devnet. Returning collateral to your wallet isn&apos;t implemented yet.
+        </p>
 
         <div className="bal-wallet">
           <span style={{ color: "var(--ink3)" }}>@{user}.parallel</span>
@@ -495,6 +496,7 @@ export default function PortfolioPage() {
                             className="btn btn-ghost"
                             style={{ height: 30, fontSize: 12 }}
                             disabled={closing !== ""}
+                            aria-label={`Close ${position.side} ${portfolio.marketId} position`}
                             onClick={() => onClose(portfolio)}
                           >
                             {closing === portfolio.address ? "Closing…" : "Close"}
@@ -571,9 +573,9 @@ export default function PortfolioPage() {
                   <b>Take your wallet with you</b>
                   <span>
                     Export the private key and import it into Phantom, Backpack or any Solana
-                    wallet. If Parallel stopped tomorrow, the wallet and everything in it would
-                    still be yours. Anyone holding this key controls the wallet — treat it the
-                    way you would treat cash.
+                    wallet. Tokens held directly in that wallet remain yours if Parallel stops;
+                    exporting the key does not return portfolio collateral to it. Anyone holding
+                    this key controls the wallet — treat it the way you would treat cash.
                   </span>
                 </div>
                 <button

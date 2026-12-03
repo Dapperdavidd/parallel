@@ -3,7 +3,7 @@ import Link from "next/link";
 import { SiteTop } from "@/components/SiteTop";
 import { Footer } from "@/components/Footer";
 import { MARKETS, compactUsd, fmt } from "@/lib/mock";
-import { vaultSnapshot } from "@/lib/server/vaults";
+import { vaultSnapshot, type VaultSnapshot } from "@/lib/server/vaults";
 import { explorerAddress } from "@/lib/explorer";
 
 export const metadata: Metadata = {
@@ -32,7 +32,14 @@ export const revalidate = 0;
  */
 
 export default async function VaultsPage() {
-  const { slot, vaults, totals } = await vaultSnapshot();
+  let snapshot: VaultSnapshot | null = null;
+  try {
+    snapshot = await vaultSnapshot();
+  } catch {
+    // A failed devnet read is not an empty vault. Keep the page useful without
+    // reporting a made-up balance or a zero read slot.
+  }
+  const vaults = snapshot?.vaults ?? [];
 
   // Symbol and decimal places have no live source; they stay in the sample file.
   const look = new Map(MARKETS.map((m) => [m.c, m]));
@@ -54,31 +61,38 @@ export default async function VaultsPage() {
             the chain.
           </p>
 
-          <div className="doc-note" style={{ marginBottom: 28 }}>
-            {vaults.length} vault{vaults.length === 1 ? "" : "s"}, holding{" "}
-            <b>{compactUsd(totals.equityUsdc)}</b> of test USDC between them.{" "}
-            {carrying === 0 ? (
-              <>No vault is carrying inventory right now.</>
-            ) : (
-              <>
-                <b>{carrying}</b> carrying inventory.
-              </>
-            )}{" "}
-            Read at slot <b className="mono">{slot.toLocaleString()}</b>.
-            {unreadable > 0 && (
-              <>
-                {" "}
-                <b style={{ color: "var(--amb)" }}>
-                  {unreadable} account{unreadable === 1 ? "" : "s"} unreadable.
-                </b>
-              </>
-            )}{" "}
-            <Link href="/docs/app" className="doc-link">
-              How trading works →
-            </Link>
-          </div>
+          {snapshot ? (
+            <div className="doc-note" style={{ marginBottom: 28 }}>
+              {vaults.length} vault{vaults.length === 1 ? "" : "s"}, holding{" "}
+              <b>{compactUsd(snapshot.totals.equityUsdc)}</b> of test USDC between them.{" "}
+              {carrying === 0 ? (
+                <>No vault is carrying inventory right now.</>
+              ) : (
+                <><b>{carrying}</b> carrying inventory.</>
+              )}{" "}
+              Read at slot <b className="mono">{snapshot.slot.toLocaleString()}</b>.
+              {unreadable > 0 && (
+                <>
+                  {" "}
+                  <b style={{ color: "var(--amb)" }}>
+                    {unreadable} account{unreadable === 1 ? "" : "s"} unreadable.
+                  </b>
+                </>
+              )}{" "}
+              <Link href="/docs/app" className="doc-link">How trading works →</Link>
+            </div>
+          ) : (
+            <div className="doc-note" role="alert" style={{ marginBottom: 28 }}>
+              Vault balances could not be read from Solana devnet. No balance is shown until
+              the connection recovers. Refresh this page to try again.
+            </div>
+          )}
 
-          {vaults.length === 0 && (
+          <p className="doc-note" style={{ marginBottom: 28 }}>
+            Deposits and trading are live on devnet. Returning collateral to your wallet isn&apos;t implemented yet.
+          </p>
+
+          {snapshot && vaults.length === 0 && (
             <p style={{ color: "var(--ink2)" }}>
               No liquidity vaults are registered yet. Run <code>npm run vaults:create</code> and
               reload.
@@ -252,7 +266,7 @@ export default async function VaultsPage() {
           <p>
             The PRD also describes letting anyone deposit into a vault and earn a share of the
             fees. That part is not built, and it is not a small addition: it needs share
-            accounting, a withdrawal path, and a fee to actually share — trades on this build
+            accounting, a way for liquidity providers to exit, and a fee to actually share — trades on this build
             are matched with a zero fee. Until those exist, the vaults are funded by us alone,
             and this page says so rather than implying a yield that nobody is earning.
           </p>

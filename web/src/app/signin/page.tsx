@@ -41,7 +41,10 @@ export default function SignInPage() {
   const [email, setEmail] = useState("");
 
   useEffect(() => {
-    if (ready && signedIn) router.replace("/app/trade");
+    if (ready && signedIn) {
+      const next = new URLSearchParams(window.location.search).get("next");
+      router.replace(next && /^\/app\/(trade|markets|hedge|portfolio)$/.test(next) ? next : "/app/trade");
+    }
   }, [ready, signedIn, router]);
 
   return (
@@ -148,8 +151,8 @@ export default function SignInPage() {
                   <path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6" />
                 </svg>
                 <span>
-                  Your Solana wallet is linked to your email. No seed phrase, no extension, no
-                  fees.
+                  Your Solana wallet is linked to your email. No seed phrase or wallet
+                  extension needed.
                 </span>
               </div>
 
@@ -177,8 +180,8 @@ export default function SignInPage() {
                   <dd>
                     Export the private key from your portfolio screen at any time and import it
                     into Phantom, Backpack or anything else. If Parallel disappeared tomorrow the
-                    wallet and everything in it would still be yours and still work. That is what
-                    makes this different from an account balance at a company.
+                    wallet and any tokens held directly in it would still be yours. Exporting
+                    the key does not return collateral held in a Parallel portfolio to that wallet.
                   </dd>
 
                   <dt>Who pays the network fees</dt>
@@ -204,8 +207,9 @@ export default function SignInPage() {
         </div>
 
         <p style={{ margin: 0, fontSize: 12, color: "var(--ink3)", lineHeight: 1.6, textAlign: "center" }}>
-          By continuing you agree to the Terms and Risk disclosure. Devnet beta: balances are
-          test tokens with no cash value.
+          By continuing you agree to the <Link href="/legal/terms">Terms</Link> and{" "}
+          <Link href="/docs/risks">Risk disclosure</Link>. Devnet beta: balances are test
+          tokens with no cash value.
         </p>
       </div>
     </main>

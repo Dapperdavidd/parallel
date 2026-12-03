@@ -24,7 +24,8 @@ export default function AppTourPage() {
           rate, the gap between them, and the leverage each allows.
         </li>
         <li>
-          <b>Hedge</b> — the plain-language flow described in the previous page.
+          <b>Protect</b> — the plain-language hedge flow described in the previous page,
+          separate from the trading terminal.
         </li>
         <li>
           <b>Portfolio</b> — your balance, your equity curve, your open positions and the

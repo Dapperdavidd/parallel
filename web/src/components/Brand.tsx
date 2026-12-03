@@ -30,7 +30,7 @@ export function Brand({
   style?: React.CSSProperties;
 }) {
   return (
-    <Link href={href} className="brand" style={{ fontSize: size, ...style }}>
+    <Link href={href} className="brand" aria-label="Parallel home" style={{ fontSize: size, ...style }}>
       <Mark size={markSize} />
       <span className={hideLabelOnSmall ? "hide-sm" : undefined}>Parallel</span>
     </Link>

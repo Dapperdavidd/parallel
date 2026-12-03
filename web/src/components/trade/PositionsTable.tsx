@@ -104,6 +104,7 @@ export function PositionsTable() {
                   type="button"
                   className="closebtn"
                   disabled={closing !== ""}
+                  aria-label={`Close ${position.side} ${portfolio.marketId} position`}
                   onClick={() => onClose(portfolio)}
                 >
                   {closing === portfolio.address ? "Closing…" : "Close"}

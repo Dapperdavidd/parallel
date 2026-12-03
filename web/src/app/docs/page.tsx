@@ -42,7 +42,10 @@ export default function StartHerePage() {
       </p>
       <div className="doc-note">
         <b>Devnet only.</b> Every balance on Parallel today is a test token. It has no cash
-        value, you cannot withdraw it, and you cannot lose real money here.
+        value, and you cannot lose real money here.
+      </div>
+      <div className="doc-note">
+        Deposits and trading are live on devnet. Returning collateral to your wallet isn&apos;t implemented yet.
       </div>
 
       <h2 className="doc-h">What is in here</h2>
