@@ -177,3 +177,51 @@ alter table faucet_claims enable row level security;
 grant all privileges on faucet_claims to service_role;
 -- No anon grant and no read policy: who funded a wallet and when is nobody
 -- else's business, and the server is the only reader.
+
+-- ------------------------------------------------- threshold resolutions --
+-- A published threshold-market outcome, with the measurements it rests on.
+--
+-- The market *definitions* are deliberately not here: they live in
+-- src/lib/threshold-markets.ts, in git, so the question and the threshold are
+-- fixed by a commit made before the market opens rather than by a row anybody
+-- with database access could edit afterwards. This table holds only the
+-- computed result.
+--
+-- `resolution` is the whole Resolution object, evidence included. Summarising
+-- it into columns would discard the individual source readings, which are the
+-- only reason the proof page is worth reading.
+create table if not exists threshold_resolutions (
+  threshold_market_id    text primary key,
+  index_market           text not null references markets(id) on delete restrict,
+  outcome                text not null check (outcome in ('yes', 'no', 'void')),
+  observed_local_per_usd double precision,          -- null when void
+  threshold_local_per_usd double precision not null,
+  resolves_at            timestamptz not null,
+  published_at           timestamptz not null default now(),
+  resolution             jsonb not null
+);
+create index if not exists threshold_resolutions_resolves_idx
+  on threshold_resolutions (resolves_at desc);
+
+-- A published outcome must not be quietly rewritten: the proof page is only
+-- worth anything if what it showed yesterday is what it shows today. The
+-- application refuses to overwrite a differing outcome, and this makes the
+-- same guarantee at the table, where it cannot be forgotten.
+create or replace function threshold_resolutions_are_final()
+returns trigger as $$
+begin
+  if old.outcome is distinct from new.outcome
+     or old.observed_local_per_usd is distinct from new.observed_local_per_usd
+     or old.resolution is distinct from new.resolution then
+    raise exception
+      'threshold_resolutions.% is published and cannot be changed (outcome %)',
+      old.threshold_market_id, old.outcome;
+  end if;
+  return new;
+end;
+$$ language plpgsql;
+
+drop trigger if exists threshold_resolutions_final on threshold_resolutions;
+create trigger threshold_resolutions_final
+  before update on threshold_resolutions
+  for each row execute function threshold_resolutions_are_final();

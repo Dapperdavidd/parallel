@@ -25,6 +25,7 @@ import {
   type Candle,
   type LastPush,
   type MarketRow,
+  type ResolutionRow,
   type Store,
   type StoredTick,
   type Timeframe,
@@ -150,6 +151,50 @@ export class FileStore implements Store {
   async recentTicks(marketId: string, limit: number): Promise<StoredTick[]> {
     const all = readLines<StoredTick>(this.ticksPath(marketId));
     return all.slice(Math.max(0, all.length - limit));
+  }
+
+  async ticksBetween(marketId: string, fromIso: string, toIso: string): Promise<StoredTick[]> {
+    const from = new Date(fromIso).getTime();
+    const to = new Date(toIso).getTime();
+    return readLines<StoredTick>(this.ticksPath(marketId))
+      .filter((tick) => {
+        const at = new Date(tick.ts).getTime();
+        return Number.isFinite(at) && at >= from && at <= to;
+      })
+      .sort((a, b) => new Date(a.ts).getTime() - new Date(b.ts).getTime());
+  }
+
+  private resolutionsPath = (): string => join(this.root, "resolutions.json");
+
+  async saveResolution(row: ResolutionRow): Promise<void> {
+    // Same rule as the Supabase store: a published outcome is not revisable.
+    const all = await this.resolutions();
+    const existing = all.find((r) => r.thresholdMarketId === row.thresholdMarketId);
+    if (existing) {
+      if (existing.outcome !== row.outcome) {
+        throw new Error(
+          `${row.thresholdMarketId} is already published as "${existing.outcome}" and this run ` +
+            `computed "${row.outcome}". Refusing to overwrite it.`,
+        );
+      }
+      return;
+    }
+    mkdirSync(this.root, { recursive: true });
+    writeFileSync(this.resolutionsPath(), `${JSON.stringify([...all, row], null, 2)}\n`);
+  }
+
+  async resolution(thresholdMarketId: string): Promise<ResolutionRow | null> {
+    const all = await this.resolutions();
+    return all.find((r) => r.thresholdMarketId === thresholdMarketId) ?? null;
+  }
+
+  async resolutions(): Promise<ResolutionRow[]> {
+    if (!existsSync(this.resolutionsPath())) return [];
+    try {
+      return JSON.parse(readFileSync(this.resolutionsPath(), "utf8")) as ResolutionRow[];
+    } catch {
+      return [];
+    }
   }
 
   async lastPush(marketId: string): Promise<LastPush | null> {

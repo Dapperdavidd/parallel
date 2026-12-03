@@ -14,6 +14,7 @@ import {
   type Candle,
   type LastPush,
   type MarketRow,
+  type ResolutionRow,
   type Store,
   type StoredTick,
   type Timeframe,
@@ -180,6 +181,66 @@ export class SupabaseStore implements Store {
     return (data ?? []).map((r) => toTick(r as TickRow)).reverse();
   }
 
+  async ticksBetween(marketId: string, fromIso: string, toIso: string): Promise<StoredTick[]> {
+    const { data, error } = await this.db
+      .from("index_ticks")
+      .select("*")
+      .eq("market_id", marketId)
+      .gte("ts", fromIso)
+      .lte("ts", toIso)
+      .order("ts", { ascending: true });
+    this.check(error, "ticksBetween");
+    return (data ?? []).map((r) => toTick(r as TickRow));
+  }
+
+  async saveResolution(row: ResolutionRow): Promise<void> {
+    // A published outcome is not revisable. Re-running the resolver on the
+    // same market must be a no-op, not a quiet correction: anybody who read
+    // the proof page has to be able to rely on having read the real one.
+    const existing = await this.resolution(row.thresholdMarketId);
+    if (existing) {
+      if (existing.outcome !== row.outcome) {
+        throw new Error(
+          `${row.thresholdMarketId} is already published as "${existing.outcome}" and this run ` +
+            `computed "${row.outcome}". Refusing to overwrite it. If the first publication was ` +
+            `wrong, that is a correction to announce, not one to make silently.`,
+        );
+      }
+      return;
+    }
+    const { error } = await this.db.from("threshold_resolutions").insert({
+      threshold_market_id: row.thresholdMarketId,
+      index_market: row.indexMarket,
+      outcome: row.outcome,
+      observed_local_per_usd: row.observedLocalPerUsd,
+      threshold_local_per_usd: row.thresholdLocalPerUsd,
+      resolves_at: row.resolvesAt,
+      published_at: row.publishedAt,
+      resolution: row.resolution,
+    });
+    this.check(error, "saveResolution");
+  }
+
+  async resolution(thresholdMarketId: string): Promise<ResolutionRow | null> {
+    const { data, error } = await this.db
+      .from("threshold_resolutions")
+      .select("*")
+      .eq("threshold_market_id", thresholdMarketId)
+      .limit(1);
+    this.check(error, "resolution");
+    const row = (data ?? [])[0];
+    return row ? toResolution(row as Record<string, unknown>) : null;
+  }
+
+  async resolutions(): Promise<ResolutionRow[]> {
+    const { data, error } = await this.db
+      .from("threshold_resolutions")
+      .select("*")
+      .order("resolves_at", { ascending: false });
+    this.check(error, "resolutions");
+    return (data ?? []).map((r) => toResolution(r as Record<string, unknown>));
+  }
+
   async lastPush(marketId: string): Promise<LastPush | null> {
     const { data, error } = await this.db
       .from("index_ticks")
@@ -316,3 +377,14 @@ export class SupabaseStore implements Store {
     /* the client holds no pool */
   }
 }
+
+const toResolution = (row: Record<string, unknown>): ResolutionRow => ({
+  thresholdMarketId: String(row.threshold_market_id),
+  indexMarket: String(row.index_market),
+  outcome: row.outcome as ResolutionRow["outcome"],
+  observedLocalPerUsd: row.observed_local_per_usd === null ? null : Number(row.observed_local_per_usd),
+  thresholdLocalPerUsd: Number(row.threshold_local_per_usd),
+  resolvesAt: new Date(String(row.resolves_at)).toISOString(),
+  publishedAt: new Date(String(row.published_at)).toISOString(),
+  resolution: row.resolution,
+});

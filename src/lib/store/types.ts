@@ -89,6 +89,16 @@ export interface Store {
   latestTick(marketId: string): Promise<StoredTick | null>;
   recentTicks(marketId: string, limit: number): Promise<StoredTick[]>;
 
+  /**
+   * Every tick in a closed time range, oldest first.
+   *
+   * A threshold market resolves on a window rather than the newest reading, so
+   * it needs the ticks for a *past* half hour. `recentTicks` cannot express
+   * that: by the time a market resolves, the window it cares about may be far
+   * from the end of the table.
+   */
+  ticksBetween(marketId: string, fromIso: string, toIso: string): Promise<StoredTick[]>;
+
   /** The last tick that actually went on-chain, for the >0.1%-or-10-minutes rule. */
   lastPush(marketId: string): Promise<LastPush | null>;
   markPushed(marketId: string, ts: string, tx: string, slot: number): Promise<void>;
@@ -99,5 +109,36 @@ export interface Store {
   recordTrade(trade: TradeRow): Promise<void>;
   recentTrades(marketId: string | null, limit: number): Promise<TradeRow[]>;
 
+  /**
+   * Publish a threshold market's outcome, or read one back.
+   *
+   * Idempotent on the market id, and `saveResolution` refuses to overwrite a
+   * published outcome with a different one — see the implementations. A
+   * resolution that could be quietly rewritten would make the proof page
+   * worthless.
+   */
+  saveResolution(row: ResolutionRow): Promise<void>;
+  resolution(thresholdMarketId: string): Promise<ResolutionRow | null>;
+  resolutions(): Promise<ResolutionRow[]>;
+
   close(): Promise<void>;
+}
+
+/**
+ * A published threshold-market outcome.
+ *
+ * `resolution` is the full `Resolution` from `lib/resolution.ts`, stored whole
+ * rather than flattened: the evidence is the point of the record, and a schema
+ * that summarised it would be a schema that lost it.
+ */
+export interface ResolutionRow {
+  thresholdMarketId: string;
+  indexMarket: string;
+  outcome: "yes" | "no" | "void";
+  observedLocalPerUsd: number | null;
+  thresholdLocalPerUsd: number;
+  resolvesAt: string;
+  publishedAt: string;
+  /** The serialised `Resolution`, including every measurement it rests on. */
+  resolution: unknown;
 }
