@@ -1,4 +1,5 @@
-import { candles, listMarkets, officialHistory, recentTicks } from "@/lib/server/data";
+import { candles, listMarkets, officialHistory, priceTicksSince, recentTicks } from "@/lib/server/data";
+import { mergeRecordedCandles } from "@/lib/server/chart-coverage";
 import { CEILINGS, route } from "@/lib/server/request";
 import { ok } from "@/lib/server/respond";
 import { oneOf, query, text, withDefault } from "@/lib/server/validate";
@@ -104,6 +105,20 @@ export const GET = route("candles", { ceiling: CEILINGS.read, sameOrigin: false 
     listMarkets(),
   ]);
 
+  // A slow or interrupted roll can leave stored candles days behind while
+  // ticks continue arriving. The last 300 ticks alone may not bridge that
+  // interval, so rebuild the missing buckets from the recorded ticks since
+  // the last stored candle. This adds no invented prices or empty-hour bars.
+  const newestRolled = rolled.at(-1)?.openTs;
+  const newestTick = ticks.at(-1)?.ts;
+  const missingRoll =
+    newestRolled && newestTick &&
+    Math.floor(Date.parse(newestTick) / (TIMEFRAME_MINUTES[tf] * 60_000)) >
+      Math.floor(Date.parse(newestRolled) / (TIMEFRAME_MINUTES[tf] * 60_000));
+  const completed = missingRoll
+    ? mergeRecordedCandles(rolled, await priceTicksSince(market, newestRolled), TIMEFRAME_MINUTES[tf])
+    : rolled;
+
   // The engine is told a USD price per contract; the UI always shows the
   // familiar quote (₦1,447 per $1). They are reciprocals scaled by the
   // contract size, so inverting swaps high and low.
@@ -116,7 +131,7 @@ export const GET = route("candles", { ceiling: CEILINGS.read, sameOrigin: false 
       timeframe: tf,
       unit,
       // Both scales, so a caller can plot either without guessing the unit.
-      candles: rolled.map((c) => ({
+      candles: completed.map((c) => ({
         openTs: c.openTs,
         open: quote(c.open),
         high: quote(c.low),

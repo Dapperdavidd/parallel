@@ -293,6 +293,39 @@ export async function recentTicks(marketId: string, limit = 120): Promise<Tick[]
   return all.slice(Math.max(0, all.length - limit));
 }
 
+/** Measured ticks after the newest stored candle when the roll job is behind. */
+export async function priceTicksSince(
+  marketId: string,
+  since: string,
+  limit = 10_000,
+): Promise<{ ts: string; unitPriceUsd: number | null }[]> {
+  const client = db();
+  if (client) {
+    const result: { ts: string; unitPriceUsd: number | null }[] = [];
+    const pageSize = 1_000;
+    while (result.length < limit) {
+      const size = Math.min(pageSize, limit - result.length);
+      const { data, error } = await client
+        .from("index_ticks")
+        .select("ts, unit_price_usd")
+        .eq("market_id", marketId)
+        .gte("ts", since)
+        .order("ts", { ascending: true })
+        .range(result.length, result.length + size - 1);
+      if (error) throw new Error(`supabase read chart ticks: ${error.message}`);
+      const rows = data ?? [];
+      result.push(...rows.map((row) => ({ ts: row.ts, unitPriceUsd: row.unit_price_usd })));
+      if (rows.length < size) break;
+    }
+    return result;
+  }
+  const all = await readLines<Tick>(tickFile(marketId));
+  return all
+    .filter((tick) => Date.parse(tick.ts) >= Date.parse(since))
+    .slice(0, limit)
+    .map(({ ts, unitPriceUsd }) => ({ ts, unitPriceUsd }));
+}
+
 // ------------------------------------------------------------------ candles --
 
 export async function candles(

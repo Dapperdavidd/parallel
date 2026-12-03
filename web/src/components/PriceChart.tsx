@@ -45,6 +45,8 @@ const MIN_REAL_CANDLES = 8;
 export interface ChartSource {
   mode: "index" | "official-candles" | "official" | "sample";
   indexFrom: string | null;
+  /** Number of breaks where no measured index candle exists. */
+  missingSpans: number;
   /** The opening time of the newest bar on screen. */
   through: string | null;
   /** Seconds between the newest bar and the newest measurement we hold. */
@@ -525,6 +527,14 @@ export function PriceChart({
       mode = "sample";
     }
 
+    const step = STEP_SECONDS[timeframe];
+    const missingSpans = mode === "index"
+      ? data.slice(1).reduce(
+          (count, candle, i) =>
+            count + ((candle.time as number) - (data[i]!.time as number) > step ? 1 : 0),
+          0,
+        )
+      : 0;
     const newestBar = data.length > 0 ? (data[data.length - 1]!.time as number) : null;
     const measuredAt = feed?.at ? Math.floor(new Date(feed.at).getTime() / 1000) : null;
     const behindSeconds =
@@ -532,6 +542,7 @@ export function PriceChart({
     onSource?.({
       mode,
       indexFrom: real.length > 0 ? real[0]!.openTs : null,
+      missingSpans,
       through: newestBar === null ? null : new Date(newestBar * 1000).toISOString(),
       behindSeconds,
       behindBuckets:
