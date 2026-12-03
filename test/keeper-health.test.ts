@@ -121,21 +121,38 @@ test("the freshness budget matches the web app's", () => {
   assert.equal(MAX_TICK_AGE_MS, 6 * 60_000);
 });
 
-test("a loss-stale market is a fault, however fresh the index is", () => {
-  // The exact state USD/NGN was in for about a week: index written seconds
-  // ago, every probe green, and every new position refused on chain.
+test("one loss-stale market warns and stays ok", () => {
+  // The exact state USD/NGN was in: index written seconds ago, every probe
+  // green, and every new position refused on chain. It must be *reported* —
+  // nothing detected it for about a week — but it is not an outage. Twelve
+  // other markets traded normally throughout, and positions on the bad one
+  // could still be closed. Failing the probe here opened an UptimeRobot
+  // incident every few minutes for days against a healthy deployment, which
+  // is how a monitor teaches its reader to ignore it.
+  const health = judgeKeeper([tick()], 13, NOW, ["USD/NGN"]);
+  assert.equal(health.ok, true);
+  assert.deepEqual(health.marketsLossStale, ["USD/NGN"]);
+  assert.equal(health.problems.length, 0, health.problems.join("; "));
+  assert.ok(
+    health.warnings.some((w) => /refusing new positions/.test(w)),
+    health.warnings.join("; "),
+  );
+});
+
+test("every market loss-stale is an outage, not a warning", () => {
+  // Nothing can be opened anywhere. The `tradable === 0` test above does not
+  // catch this: it counts fresh prices, and the prices are fine.
   const health = judgeKeeper([tick()], 1, NOW, ["USD/NGN"]);
   assert.equal(health.ok, false);
-  assert.deepEqual(health.marketsLossStale, ["USD/NGN"]);
   assert.ok(
     health.problems.some((p) => /refusing new positions/.test(p)),
     health.problems.join("; "),
   );
 });
 
-test("the loss-stale problem names which markets", () => {
-  const health = judgeKeeper([tick()], 2, NOW, ["USD/NGN", "USD/KES"]);
-  assert.match(health.problems.join(" "), /USD\/NGN, USD\/KES/);
+test("the loss-stale phrase names which markets", () => {
+  const health = judgeKeeper([tick()], 13, NOW, ["USD/NGN", "USD/KES"]);
+  assert.match(health.warnings.join(" "), /USD\/NGN, USD\/KES/);
 });
 
 test("no loss-stale market leaves a healthy keeper healthy", () => {

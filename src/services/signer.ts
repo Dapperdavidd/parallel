@@ -215,6 +215,7 @@ async function healthNow(registry: Registry): Promise<KeeperHealth> {
       problems: [
         `the index store is unreachable: ${error instanceof Error ? error.message : "unknown"}`,
       ],
+      warnings: [],
       lastTickAt: null,
       lastTickAgeSeconds: null,
       lastPushAt: null,
@@ -246,11 +247,16 @@ async function handle(
      * the exchange froze. The monitor keyword is `"ok":true`; it now means the
      * index is being written, something is reaching the chain, and at least
      * one market could be traded.
+     *
+     * `warnings` is reported but does not clear `ok`. A single market refusing
+     * new positions is a degradation, not an outage, and paging on it trains
+     * its reader to dismiss the alert.
      */
     const health = await healthNow(registry);
     send(response, health.ok ? 200 : 503, {
       ok: health.ok,
       problems: health.problems,
+      warnings: health.warnings,
       markets: registry.markets.length,
       keyBackend: backend,
       keeper: {

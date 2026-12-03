@@ -63,6 +63,15 @@ export interface KeeperHealth {
   ok: boolean;
   /** One short phrase per problem. Empty when ok. */
   problems: string[];
+  /**
+   * Things wrong that are not an outage.
+   *
+   * A warning does not clear `ok`, so it does not page anybody. The
+   * distinction exists because one market in a bad state is not the
+   * deployment being down: a monitor that fires on it teaches its reader to
+   * ignore the alert, which costs more than the warning conveys.
+   */
+  warnings: string[];
   /** When the index was last written, whatever its status. */
   lastTickAt: string | null;
   lastTickAgeSeconds: number | null;
@@ -120,6 +129,7 @@ export function judgeKeeper(
   lastPush: { ts: string; tx: string } | null = null,
 ): KeeperHealth {
   const problems: string[] = [];
+  const warnings: string[] = [];
 
   let lastTickAt: string | null = null;
   let lastPushAt: string | null = null;
@@ -168,15 +178,28 @@ export function judgeKeeper(
 
   if (tradable === 0) problems.push("no market is tradable");
 
+  /**
+   * A loss-stale market warns; every market loss-stale is an outage.
+   *
+   * Such a market refuses risk-increasing trades and accepts closes, so one of
+   * them is a degraded exchange rather than a stopped one — the other twelve
+   * trade normally and the positions on the bad one can still be closed.
+   * Failing the whole probe on it meant UptimeRobot opened an incident every
+   * few minutes, for days, about a deployment that was otherwise entirely
+   * healthy. If *nothing* can be opened, that is no longer a degradation, and
+   * it is caught here rather than left to the `tradable === 0` test above,
+   * which counts fresh prices and would still read thirteen.
+   */
   if (lossStale.length > 0) {
-    problems.push(
-      `settled behind its own clock, refusing new positions: ${lossStale.join(", ")}`,
-    );
+    const phrase = `settled behind its own clock, refusing new positions: ${lossStale.join(", ")}`;
+    if (marketsTotal > 0 && lossStale.length >= marketsTotal) problems.push(phrase);
+    else warnings.push(phrase);
   }
 
   return {
     ok: problems.length === 0,
     problems,
+    warnings,
     lastTickAt,
     lastTickAgeSeconds: seconds(tickAge),
     lastPushAt,
