@@ -1,0 +1,21 @@
+{
+  "note": "The contract for every threshold market. Fixed by the commit that adds it, before the market opens, so neither a threshold nor a rule can be moved after seeing where the rate went. Read by both the resolver (src/lib/threshold-markets.ts) and the proof page (web), so the rules a person is shown are the rules that run. Resolutions are computed output and live in the database; nothing here is ever rewritten.",
+  "rules": {
+    "windowMinutes": 30,
+    "minUsableTicks": 5,
+    "minOnChainPushes": 1
+  },
+  "markets": [
+    {
+      "id": "ngn-1450-2026-12-04",
+      "indexMarket": "USD/NGN",
+      "question": "Will the USD/NGN street rate be above ₦1,450 at 16:00 UTC on 4 December 2026?",
+      "thresholdLocalPerUsd": 1450,
+      "direction": "above",
+      "opensAt": "2026-12-03T16:00:00.000Z",
+      "closesAt": "2026-12-04T15:00:00.000Z",
+      "resolvesAt": "2026-12-04T16:00:00.000Z",
+      "disputeWindowMs": 3600000
+    }
+  ]
+}

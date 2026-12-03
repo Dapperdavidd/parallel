@@ -157,9 +157,13 @@ export function usable(tick: StoredTick): boolean {
  * relevant measurement there is, and excluding it for being punctual would be
  * absurd.
  */
-export function inWindow(ticks: StoredTick[], market: ThresholdMarket): StoredTick[] {
+export function inWindow(
+  ticks: StoredTick[],
+  market: ThresholdMarket,
+  windowMs: number = RESOLUTION_WINDOW_MS,
+): StoredTick[] {
   const to = new Date(market.resolvesAt).getTime();
-  const from = to - RESOLUTION_WINDOW_MS;
+  const from = to - windowMs;
   return ticks
     .filter((tick) => {
       const at = new Date(tick.ts).getTime();
@@ -190,10 +194,27 @@ const evidenceOf = (tick: StoredTick): EvidenceTick => ({
  * fine. Nothing here reads the clock: whether `resolvesAt` has arrived is the
  * caller's business, which is what makes this testable.
  */
-export function resolve(market: ThresholdMarket, ticks: StoredTick[]): Resolution {
+export interface Rules {
+  windowMs: number;
+  minUsableTicks: number;
+  minOnChainPushes: number;
+}
+
+/** The defaults, when a contract does not state its own. */
+export const DEFAULT_RULES: Rules = {
+  windowMs: RESOLUTION_WINDOW_MS,
+  minUsableTicks: MIN_USABLE_TICKS,
+  minOnChainPushes: MIN_ONCHAIN_PUSHES,
+};
+
+export function resolve(
+  market: ThresholdMarket,
+  ticks: StoredTick[],
+  rules: Rules = DEFAULT_RULES,
+): Resolution {
   const to = new Date(market.resolvesAt).getTime();
-  const from = to - RESOLUTION_WINDOW_MS;
-  const window = inWindow(ticks, market);
+  const from = to - rules.windowMs;
+  const window = inWindow(ticks, market, rules.windowMs);
   const good = window.filter(usable);
   const pushes = good.filter((tick) => tick.pushedTx !== null);
 
@@ -209,19 +230,19 @@ export function resolve(market: ThresholdMarket, ticks: StoredTick[]): Resolutio
     evidence: good.map(evidenceOf),
   };
 
-  if (good.length < MIN_USABLE_TICKS) {
+  if (good.length < rules.minUsableTicks) {
     return {
       ...base,
       outcome: "void",
       observedLocalPerUsd: null,
       reason:
         `Void: ${good.length} usable ${good.length === 1 ? "measurement" : "measurements"} ` +
-        `in the ${RESOLUTION_WINDOW_MS / 60_000}-minute window, and this market needs ` +
-        `${MIN_USABLE_TICKS}. Stakes are returned rather than settled on too little data.`,
+        `in the ${rules.windowMs / 60_000}-minute window, and this market needs ` +
+        `${rules.minUsableTicks}. Stakes are returned rather than settled on too little data.`,
     };
   }
 
-  if (pushes.length < MIN_ONCHAIN_PUSHES) {
+  if (pushes.length < rules.minOnChainPushes) {
     return {
       ...base,
       outcome: "void",
@@ -270,14 +291,17 @@ export function settlementFinal(
  * change to the claim about them happen in the same commit. Every sentence
  * here is checked by a test against the constants above.
  */
-export function resolutionDisclosure(market: ThresholdMarket): string[] {
+export function resolutionDisclosure(
+  market: ThresholdMarket,
+  rules: Rules = DEFAULT_RULES,
+): string[] {
   return [
     `Resolves from Parallel's own ${market.indexMarket} index, not a third-party oracle.`,
     `The outcome is the median of every usable measurement in the ` +
-      `${RESOLUTION_WINDOW_MS / 60_000} minutes ending ${market.resolvesAt}, ` +
+      `${rules.windowMs / 60_000} minutes ending ${market.resolvesAt}, ` +
       `so no single reading decides it.`,
-    `At least ${MIN_USABLE_TICKS} usable measurements and ` +
-      `${MIN_ONCHAIN_PUSHES} on-chain price push are required. Short of either, ` +
+    `At least ${rules.minUsableTicks} usable measurements and ` +
+      `${rules.minOnChainPushes} on-chain price push are required. Short of either, ` +
       `the market is void and stakes are returned.`,
     `Every measurement behind the outcome is published with its individual source ` +
       `readings and its Solana transaction, so the result can be checked ` +

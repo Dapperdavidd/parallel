@@ -857,3 +857,167 @@ export async function schemaReport(): Promise<SchemaReport> {
 
   return { missing: results.filter((table): table is string => table !== null), checked: true };
 }
+
+/* ------------------------------------------------- threshold markets -- */
+
+/**
+ * A threshold market's definition, read from the same file the resolver reads.
+ *
+ * Not a copy of the type in `src/lib/resolution.ts`: the two halves are
+ * separate deployables and must not import each other. They read one file, so
+ * the question shown to a person and the question that gets resolved are the
+ * same string, and `test/threshold-contract.test.ts` on the service side pins
+ * the shape so a change here cannot silently diverge from it.
+ */
+export interface ThresholdMarketDef {
+  id: string;
+  indexMarket: string;
+  question: string;
+  thresholdLocalPerUsd: number;
+  direction: "above" | "below";
+  opensAt: string;
+  closesAt: string;
+  resolvesAt: string;
+  disputeWindowMs: number;
+}
+
+/** One measurement behind an outcome, as published. */
+export interface PublishedEvidence {
+  ts: string;
+  median: number;
+  sourcesUsed: string[];
+  readings: { id: string; rate: number | null; error?: string }[];
+  pushedTx: string | null;
+  pushedSlot: number | null;
+}
+
+export interface PublishedResolution {
+  thresholdMarketId: string;
+  indexMarket: string;
+  outcome: "yes" | "no" | "void";
+  observedLocalPerUsd: number | null;
+  thresholdLocalPerUsd: number;
+  resolvesAt: string;
+  publishedAt: string;
+  reason: string;
+  windowFrom: string;
+  windowTo: string;
+  usableTicks: number;
+  rejectedTicks: number;
+  onChainPushes: number;
+  evidence: PublishedEvidence[];
+}
+
+const THRESHOLDS =
+  process.env.PARALLEL_THRESHOLD_MARKETS ?? join(process.cwd(), "..", "threshold-markets.json");
+
+/**
+ * The resolution rules in force, from the published contract.
+ *
+ * Read rather than duplicated. These numbers decide whether a market voids, so
+ * a page quoting different ones from the resolver would be a page that lies
+ * about the terms.
+ */
+export interface ThresholdRules {
+  windowMinutes: number;
+  minUsableTicks: number;
+  minOnChainPushes: number;
+}
+
+export async function thresholdRules(): Promise<ThresholdRules> {
+  try {
+    const raw = await readFile(THRESHOLDS, "utf8");
+    const parsed = JSON.parse(raw) as { rules?: Partial<ThresholdRules> };
+    return {
+      windowMinutes: parsed.rules?.windowMinutes ?? 30,
+      minUsableTicks: parsed.rules?.minUsableTicks ?? 5,
+      minOnChainPushes: parsed.rules?.minOnChainPushes ?? 1,
+    };
+  } catch {
+    return { windowMinutes: 30, minUsableTicks: 5, minOnChainPushes: 1 };
+  }
+}
+
+export async function thresholdMarkets(): Promise<ThresholdMarketDef[]> {
+  try {
+    const raw = await readFile(THRESHOLDS, "utf8");
+    const parsed = JSON.parse(raw) as { markets?: ThresholdMarketDef[] };
+    return parsed.markets ?? [];
+  } catch {
+    // A missing definitions file means no markets, not a broken page.
+    return [];
+  }
+}
+
+export async function thresholdMarket(id: string): Promise<ThresholdMarketDef | null> {
+  return (await thresholdMarkets()).find((m) => m.id === id) ?? null;
+}
+
+/**
+ * A published outcome, or null if the market has not been resolved.
+ *
+ * Null is a real answer here and must not be presented as "no": a market past
+ * its moment with nothing published is awaiting resolution, which is what the
+ * page says.
+ */
+export async function publishedResolution(id: string): Promise<PublishedResolution | null> {
+  const client = db();
+  if (!client) {
+    // The file store the services use when no database is configured. Every
+    // other reader in this module has this fallback; without it the proof page
+    // was the one screen that could not be exercised locally, which is a poor
+    // property for the screen whose whole job is to be checked.
+    try {
+      const rows = JSON.parse(
+        await readFile(join(DATA_DIR, "resolutions.json"), "utf8"),
+      ) as { thresholdMarketId: string }[];
+      const row = rows.find((r) => r.thresholdMarketId === id);
+      return row ? shapeResolution(row as Record<string, unknown>) : null;
+    } catch {
+      return null;
+    }
+  }
+  const { data, error } = await client
+    .from("threshold_resolutions")
+    .select("*")
+    .eq("threshold_market_id", id)
+    .limit(1);
+  if (error) {
+    // A missing table is "not resolved yet", not a 500 on a public page.
+    if (error.code === "PGRST205" || error.code === "42P01") return null;
+    throw new Error(`supabase read resolution: ${error.message}`);
+  }
+  const row = data?.[0];
+  return row ? shapeResolution(row as Record<string, unknown>) : null;
+}
+
+/**
+ * One shape, from either store.
+ *
+ * The database spells its columns with underscores and the file store keeps the
+ * camel-case object the resolver produced, so this accepts both rather than
+ * having two readers that could drift. The evidence always comes out of the
+ * nested `resolution` object, which is where the resolver puts it whole.
+ */
+function shapeResolution(row: Record<string, unknown>): PublishedResolution {
+  const stored = (row.resolution ?? {}) as Record<string, unknown>;
+  const pick = (snake: string, camel: string): unknown =>
+    row[snake] !== undefined ? row[snake] : row[camel];
+  const observed = pick("observed_local_per_usd", "observedLocalPerUsd");
+  return {
+    thresholdMarketId: String(pick("threshold_market_id", "thresholdMarketId")),
+    indexMarket: String(pick("index_market", "indexMarket")),
+    outcome: row.outcome as PublishedResolution["outcome"],
+    observedLocalPerUsd: observed === null || observed === undefined ? null : Number(observed),
+    thresholdLocalPerUsd: Number(pick("threshold_local_per_usd", "thresholdLocalPerUsd")),
+    resolvesAt: new Date(String(pick("resolves_at", "resolvesAt"))).toISOString(),
+    publishedAt: new Date(String(pick("published_at", "publishedAt"))).toISOString(),
+    reason: String(stored.reason ?? ""),
+    windowFrom: String(stored.windowFrom ?? ""),
+    windowTo: String(stored.windowTo ?? ""),
+    usableTicks: Number(stored.usableTicks ?? 0),
+    rejectedTicks: Number(stored.rejectedTicks ?? 0),
+    onChainPushes: Number(stored.onChainPushes ?? 0),
+    evidence: (stored.evidence as PublishedEvidence[]) ?? [],
+  };
+}

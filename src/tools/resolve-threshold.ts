@@ -16,8 +16,13 @@
  * proof page that could change retroactively proves nothing.
  */
 
-import { resolve as decide, resolutionDisclosure, RESOLUTION_WINDOW_MS } from "../lib/resolution.js";
-import { getThresholdMarket, phaseOf, THRESHOLD_MARKETS } from "../lib/threshold-markets.js";
+import { resolve as decide, resolutionDisclosure } from "../lib/resolution.js";
+import {
+  getThresholdMarket,
+  loadRules,
+  phaseOf,
+  THRESHOLD_MARKETS,
+} from "../lib/threshold-markets.js";
 import { openStore } from "../lib/store/index.js";
 import type { ResolutionRow } from "../lib/store/types.js";
 
@@ -41,9 +46,10 @@ const defined = getThresholdMarket(wanted);
 // — its threshold, its direction, its rules — stays exactly as published.
 const market = asOf ? { ...defined, resolvesAt: new Date(asOf).toISOString() } : defined;
 
+const rules = loadRules();
 const store = openStore();
 const windowTo = new Date(market.resolvesAt).getTime();
-const windowFrom = windowTo - RESOLUTION_WINDOW_MS;
+const windowFrom = windowTo - rules.windowMs;
 
 console.log(`\n${BOLD}${market.question}${OFF}`);
 console.log(`${DIM}${market.id} · ${store.name}${OFF}`);
@@ -59,7 +65,7 @@ console.log(`\n  phase       ${phase}`);
 console.log(`  threshold   ${market.thresholdLocalPerUsd.toFixed(2)} NGN/USD, ${market.direction}`);
 console.log(
   `  window      ${new Date(windowFrom).toISOString()} → ${new Date(windowTo).toISOString()} ` +
-    `${DIM}(${RESOLUTION_WINDOW_MS / 60_000} min)${OFF}`,
+    `${DIM}(${rules.windowMs / 60_000} min)${OFF}`,
 );
 
 if (phase !== "resolvable" && !asOf) {
@@ -79,7 +85,7 @@ const ticks = await store.ticksBetween(
 );
 console.log(`  measurements ${ticks.length} found in the window`);
 
-const resolution = decide(market, ticks);
+const resolution = decide(market, ticks, rules);
 
 const colour =
   resolution.outcome === "void" ? AMBER : resolution.outcome === "yes" ? GREEN : RED;
@@ -104,7 +110,7 @@ if (resolution.evidence.length > 0) {
 }
 
 console.log(`\n${BOLD}what a person is told before staking${OFF}`);
-for (const line of resolutionDisclosure(market)) console.log(`  ${DIM}·${OFF} ${line}`);
+for (const line of resolutionDisclosure(market, rules)) console.log(`  ${DIM}·${OFF} ${line}`);
 
 if (dryRun) {
   console.log(`\n${DIM}${asOf ? "--as-of" : "--dry-run"}: nothing was published.${OFF}\n`);

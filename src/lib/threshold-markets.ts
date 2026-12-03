@@ -24,24 +24,78 @@
  * the thing being demonstrated.
  */
 
-import type { ThresholdMarket } from "./resolution.js";
+import { readFileSync } from "node:fs";
+import { DEFAULT_RULES, type Rules, type ThresholdMarket } from "./resolution.js";
 
-/** An hour of published trail before settlement is final. */
-const DISPUTE_WINDOW_MS = 60 * 60_000;
+/**
+ * Where the definitions live.
+ *
+ * `threshold-markets.json` at the repository root, not in this file and not in
+ * a table. Both halves of the deployment read the same file — the resolver
+ * from here, the proof page from the web app — so the question a person was
+ * shown and the question that gets resolved cannot drift apart. It is in git,
+ * which is the part that matters: a threshold is fixed by the commit that adds
+ * it and any later change is a visible diff.
+ */
+export const THRESHOLD_MARKETS_PATH =
+  process.env.PARALLEL_THRESHOLD_MARKETS ?? "threshold-markets.json";
 
-export const THRESHOLD_MARKETS: ThresholdMarket[] = [
-  {
-    id: "ngn-1450-2026-12-04",
-    indexMarket: "USD/NGN",
-    question: "Will the USD/NGN street rate be above ₦1,450 at 16:00 UTC on 4 December 2026?",
-    thresholdLocalPerUsd: 1_450,
-    direction: "above",
-    opensAt: "2026-12-03T16:00:00.000Z",
-    closesAt: "2026-12-04T15:00:00.000Z",
-    resolvesAt: "2026-12-04T16:00:00.000Z",
-    disputeWindowMs: DISPUTE_WINDOW_MS,
-  },
-];
+interface Definitions {
+  rules?: { windowMinutes?: number; minUsableTicks?: number; minOnChainPushes?: number };
+  markets: ThresholdMarket[];
+}
+
+/**
+ * The rules in force, from the same published file as the markets.
+ *
+ * The void thresholds are part of what a person is promised, so they belong in
+ * the contract a reader can see rather than in a constant only a developer
+ * can. The defaults still live in `resolution.ts` and apply when the file
+ * omits them.
+ */
+export function loadRules(): Rules {
+  const raw = JSON.parse(readFileSync(THRESHOLD_MARKETS_PATH, "utf8")) as Definitions;
+  const r = raw.rules ?? {};
+  const rules: Rules = {
+    windowMs: (r.windowMinutes ?? DEFAULT_RULES.windowMs / 60_000) * 60_000,
+    minUsableTicks: r.minUsableTicks ?? DEFAULT_RULES.minUsableTicks,
+    minOnChainPushes: r.minOnChainPushes ?? DEFAULT_RULES.minOnChainPushes,
+  };
+  if (!(rules.windowMs > 0)) throw new Error("rules.windowMinutes must be positive");
+  if (!(rules.minUsableTicks > 0)) throw new Error("rules.minUsableTicks must be positive");
+  if (rules.minOnChainPushes < 0) throw new Error("rules.minOnChainPushes cannot be negative");
+  return rules;
+}
+
+function load(): ThresholdMarket[] {
+  const raw = JSON.parse(readFileSync(THRESHOLD_MARKETS_PATH, "utf8")) as Definitions;
+  const markets = raw.markets ?? [];
+  for (const m of markets) {
+    // A malformed definition must fail loudly at load, not quietly produce a
+    // market that resolves on nonsense.
+    const opens = new Date(m.opensAt).getTime();
+    const closes = new Date(m.closesAt).getTime();
+    const resolves = new Date(m.resolvesAt).getTime();
+    if (!Number.isFinite(opens) || !Number.isFinite(closes) || !Number.isFinite(resolves)) {
+      throw new Error(`${m.id}: an unparseable date in the definition`);
+    }
+    if (!(opens < closes)) throw new Error(`${m.id}: it must open before it closes`);
+    if (!(closes <= resolves)) {
+      throw new Error(
+        `${m.id}: positions close at ${m.closesAt}, after the ${m.resolvesAt} moment they are ` +
+          `judged on — somebody could stake while watching the deciding window`,
+      );
+    }
+    if (!(m.thresholdLocalPerUsd > 0)) throw new Error(`${m.id}: threshold must be positive`);
+    if (!(m.disputeWindowMs > 0)) throw new Error(`${m.id}: dispute window must be positive`);
+    if (m.direction !== "above" && m.direction !== "below") {
+      throw new Error(`${m.id}: direction must be "above" or "below"`);
+    }
+  }
+  return markets;
+}
+
+export const THRESHOLD_MARKETS: ThresholdMarket[] = load();
 
 export function getThresholdMarket(id: string): ThresholdMarket {
   const found = THRESHOLD_MARKETS.find((m) => m.id === id);
