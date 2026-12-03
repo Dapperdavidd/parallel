@@ -166,111 +166,94 @@ console.log(`\n  cranking against ${DIM}${portfolio.toBase58()}${OFF}\n`);
  * each transaction in turn and managed 0.53 cranks a second — about six weeks
  * for this backlog. The work was never the problem; waiting for it was.
  */
-const target = start.currentSlot;
-
 /**
- * How many transactions to keep in flight.
+ * Keep N transactions in flight continuously, with no barrier between them.
  *
- * Measured on devnet: 24 confirmed in parallel gives about 5 cranks a second.
- * Raising it trades a longer tail per window for more work in flight.
- */
-const WINDOW = 64;
-
-/**
- * Fire a window of cranks and wait for them to confirm.
+ * The first design sent a window of 64 and waited for all of them before
+ * starting the next. That makes the slowest confirmation in each window set
+ * the pace for the whole window, and on devnet the slowest is very slow: it
+ * measured 11 cranks a second against a backlog needing 200,000, which is
+ * about five hours.
  *
- * Confirmation is not optional here, however tempting it looks. Skipping it
- * and firing without waiting was measured at **16 to 30 cranks landing out of
- * 1,024 fired**, with a third of the sends rejected outright: devnet drops
- * unconfirmed transactions under any load. The confirmed path is slower per
- * transaction and lands far more work per minute, which is the only rate that
- * counts.
+ * Here each worker sends, waits for its own confirmation, and immediately
+ * sends again. A slow confirmation stalls one worker rather than all of them.
+ *
+ * Confirmation itself is not optional, however tempting. Firing without
+ * waiting measured 16 to 30 cranks landing out of 1,024 fired, with a third
+ * of the sends rejected outright — devnet drops unconfirmed transactions
+ * under any load. The comment is here because the next person to read this
+ * will have the same idea.
  */
-async function fireWindow(count: number): Promise<number> {
-  const results = await Promise.all(
-    Array.from({ length: count }, () =>
-      send(conn, [admin], crankTx(), { label: `settle ${label}` })
-        .then(() => true)
-        .catch(() => false),
-    ),
-  );
-  return results.filter(Boolean).length;
-}
+const WORKERS = 48;
 
 let landed = 0;
 let failures = 0;
+let stop = false;
 const began = Date.now();
 let state = start;
+const target = start.currentSlot;
 
 const crankTx = (): TransactionInstruction[] =>
   Array.from({ length: CRANKS_PER_TX }, () =>
     ixCrank(admin.publicKey, marketKey, portfolio, { assetIndex, nowSlot: target }),
   );
 
-/**
- * Devnet RPC drops connections, and this run takes an hour and a half.
- *
- * An unhandled fetch failure two minutes in loses nothing but the process —
- * the gap is smaller and the chain is consistent — but it also means nobody
- * can start this and walk away, which is the only sensible way to run it.
- * Every window is therefore survivable: a failure backs off and retries
- * rather than ending the run.
- */
-let consecutiveFailures = 0;
-
-while (state.gap > 0n) {
-  try {
-    // Stop short of the tail: the last few hundred slots are handled below,
-    // where the target has to track `slot_last` rather than sit far above it.
-    const remaining = Number(state.gap);
-    const batches = Math.min(WINDOW, Math.ceil(remaining / (CRANKS_PER_TX * 10)));
-    const accepted = await fireWindow(batches);
-    landed += accepted;
-    failures += batches - accepted;
-
-    // Give the cluster a moment to apply what was just fired before asking
-    // what moved; otherwise the window reads its own state too early and
-    // concludes nothing happened.
-    await new Promise((resolve) => setTimeout(resolve, 2_000));
-    const previous = state.slotLast;
-    state = await read();
-    consecutiveFailures = 0;
-    void previous;
-    const moved = state.slotLast - previous;
-    const rate = (landed * CRANKS_PER_TX) / Math.max(1, (Date.now() - began) / 1000);
-    console.log(
-      `  ${DIM}gap ${String(state.gap).padStart(9)} · +${moved} slots · ` +
-        `${rate.toFixed(0)} cranks/s · ~${Math.round(Number(state.gap) / 10 / Math.max(1, rate) / 60)} min left` +
-        `${failures > 0 ? ` · ${failures} failed` : ""}${OFF}`,
-    );
-
-    if ((Date.now() - began) / 1000 >= maxSeconds) {
-      console.log(`  ${AMBER}--max-seconds reached — stopping here${OFF}`);
-      break;
-    }
-    if (moved === 0n) {
-      console.log(`  ${RED}no progress in a full window — stopping rather than spinning${OFF}`);
-      break;
-    }
-  } catch (error) {
-    consecutiveFailures += 1;
-    const wait = Math.min(30_000, 2_000 * consecutiveFailures);
-    console.log(
-      `  ${AMBER}window failed (${consecutiveFailures}): ` +
-        `${(error as Error).message.split("\n")[0]!.slice(0, 70)} — retrying in ${wait / 1000}s${OFF}`,
-    );
-    if (consecutiveFailures >= 10) {
-      console.log(`  ${RED}ten windows in a row failed — stopping${OFF}`);
-      break;
-    }
-    await new Promise((resolve) => setTimeout(resolve, wait));
+async function worker(): Promise<void> {
+  while (!stop) {
     try {
-      state = await read();
+      await send(conn, [admin], crankTx(), { label: `settle ${label}` });
+      landed += 1;
     } catch {
-      // Keep the last known state and try the next window anyway.
+      failures += 1;
+      // A failed send usually means the RPC is busy; yield briefly rather
+      // than hammering it.
+      await new Promise((resolve) => setTimeout(resolve, 500));
     }
   }
 }
+
+/** Watch progress, decide when to stop, and say how it is going. */
+async function monitor(): Promise<void> {
+  let consecutiveFailures = 0;
+  while (!stop) {
+    await new Promise((resolve) => setTimeout(resolve, 15_000));
+    try {
+      const previous = state.slotLast;
+      state = await read();
+      consecutiveFailures = 0;
+      const moved = state.slotLast - previous;
+      const rate = (landed * CRANKS_PER_TX) / Math.max(1, (Date.now() - began) / 1000);
+      console.log(
+        `  ${DIM}gap ${String(state.gap).padStart(9)} · +${moved} slots · ` +
+          `${rate.toFixed(0)} cranks/s · ` +
+          `~${Math.round(Number(state.gap) / 10 / Math.max(1, rate) / 60)} min left` +
+          `${failures > 0 ? ` · ${failures} failed` : ""}${OFF}`,
+      );
+      if (state.gap <= 0n) {
+        stop = true;
+        return;
+      }
+      if ((Date.now() - began) / 1000 >= maxSeconds) {
+        console.log(`  ${AMBER}--max-seconds reached — stopping here${OFF}`);
+        stop = true;
+        return;
+      }
+    } catch (error) {
+      consecutiveFailures += 1;
+      console.log(
+        `  ${AMBER}read failed (${consecutiveFailures}): ` +
+          `${(error as Error).message.split("\n")[0]!.slice(0, 60)}${OFF}`,
+      );
+      if (consecutiveFailures >= 20) {
+        console.log(`  ${RED}cannot read the market — stopping${OFF}`);
+        stop = true;
+        return;
+      }
+    }
+  }
+}
+
+await Promise.all([monitor(), ...Array.from({ length: WORKERS }, () => worker())]);
 
 const end = await read();
 console.log(`\n${BOLD}Result${OFF}`);
