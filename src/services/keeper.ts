@@ -39,11 +39,16 @@ import {
   encPushAuthMark,
   ixAuthMark,
   ixCrank,
+  MAX_ACCRUAL_DT_SLOTS,
   readAssetControlSequences,
 } from "../lib/percolator.js";
 import { PERCOLATOR_PROGRAM_ID } from "../lib/solana.js";
 import { PORTFOLIO_ACCOUNT_LEN } from "../vendor/percolator-v16/constants.js";
-import { parseAsset, parseAssetOracleProfile } from "../vendor/percolator-v16/index.js";
+import {
+  parseAsset,
+  parseAssetOracleProfile,
+  parseMarketGroup,
+} from "../vendor/percolator-v16/index.js";
 import { getMarket } from "../lib/markets.js";
 import { shouldPush, type IndexTick } from "../lib/index-math.js";
 import { openStore, type Store } from "../lib/store/index.js";
@@ -132,32 +137,91 @@ export async function pushMarket(
 }
 
 /**
+ * How many cranks to put in one transaction.
+ *
+ * Each is ~90 bytes of data and three accounts; sixteen fit inside the
+ * 1,232-byte transaction limit and twenty-four do not.
+ */
+const CRANKS_PER_TX = 16;
+
+/**
+ * How much catching-up one pass will attempt before giving the loop back.
+ *
+ * A pass should not run for minutes. Anything larger than this is a backlog
+ * that `npm run crank:recover` exists to grind down, not something to do
+ * inside a two-minute cycle.
+ */
+const MAX_CATCHUP_CRANKS_PER_PASS = 64;
+
+/**
+ * The slot to ask a crank to settle to.
+ *
+ * **Never the wall clock.** This is the whole of the bug that locked USD/NGN
+ * out of new positions for days, and it is worth stating plainly because the
+ * wrong version looks more correct than the right one.
+ *
+ * A crank sets `header.current_slot` to whatever `now_slot` it is given, but
+ * the asset only accrues forward by `max_accrual_dt_slots` — ten for our
+ * markets. So asking to settle to the present on an asset that is behind does
+ * not catch the asset up. It moves the finish line to the present and leaves
+ * the asset where it was, and the engine then refuses every risk-increasing
+ * trade on that asset with `EngineLockActive` (0x15), because
+ * `slot_last < current_slot` on an exposed asset is exactly its definition of
+ * loss-stale. Closes still work, which is why this looked like a trading bug
+ * rather than a settlement one.
+ *
+ * Asking for no more than the asset can reach keeps the two in step, so the
+ * gap never opens. See DECISIONS.md §7.33.
+ */
+function settleTarget(slotLast: bigint, wallClock: bigint): bigint {
+  const reachable = slotLast + MAX_ACCRUAL_DT_SLOTS;
+  return reachable < wallClock ? reachable : wallClock;
+}
+
+/** How far behind its own clock a market's asset is. Zero is healthy. */
+export function settlementGap(data: Buffer, assetIndex: number): bigint {
+  const group = parseMarketGroup(data);
+  const asset = parseAsset(data, assetEngineOffset(assetIndex), assetIndex);
+  return group.currentSlot - asset.slotLast;
+}
+
+/**
  * Crank a market so funding and liquidations settle.
  *
- * A crank progresses exactly one portfolio, so the caller supplies which. With
- * no open interest there is nothing to progress and the engine says so; that
- * is reported as "idle", not as an error.
+ * A crank progresses exactly one portfolio, so every known portfolio gets one.
+ * With no open interest there is nothing to progress and the engine says so;
+ * that is reported as "idle", not as an error.
+ *
+ * After the per-portfolio pass it closes any settlement gap, in batches, up to
+ * a budget. A market that is only a few hundred slots behind recovers inside
+ * one pass; a market with a real backlog needs `npm run crank:recover`, and
+ * reports `behind` so somebody can see that it does.
  */
 export async function crankMarket(
   conn: ReturnType<typeof getConnection>,
   admin: ReturnType<typeof loadOrCreateWallet>,
   entry: RegistryEntry,
   portfolios: PublicKey[],
-): Promise<{ cranked: number; idle: number }> {
+): Promise<{ cranked: number; idle: number; behind: bigint }> {
   const market = new PublicKey(entry.market);
   const data = await getAccountData(conn, market);
   const asset = parseAsset(data, assetEngineOffset(entry.assetIndex), entry.assetIndex);
 
-  // Nothing open means nothing to settle.
+  // Nothing open means nothing to settle — and, just as important, nothing to
+  // make stale. An unexposed asset cannot be loss-stale however far behind it
+  // is, which is why the twelve markets nobody has traded are healthy.
   if (asset.oiEffLongQ === 0n && asset.oiEffShortQ === 0n) {
-    return { cranked: 0, idle: portfolios.length };
+    return { cranked: 0, idle: portfolios.length, behind: 0n };
   }
 
   let cranked = 0;
   let idle = 0;
   for (const pf of portfolios) {
     try {
-      await send(conn, [admin], [ixCrank(admin.publicKey, market, pf, { nowSlot: await nowSlot(conn) })], {
+      const current = await getAccountData(conn, market);
+      const latest = parseAsset(current, assetEngineOffset(entry.assetIndex), entry.assetIndex);
+      const target = settleTarget(latest.slotLast, await nowSlot(conn));
+      await send(conn, [admin], [ixCrank(admin.publicKey, market, pf, { nowSlot: target })], {
         label: `Crank ${entry.id}`,
       });
       cranked += 1;
@@ -170,7 +234,37 @@ export async function crankMarket(
       }
     }
   }
-  return { cranked, idle };
+
+  // Close whatever gap is left, within this pass's budget.
+  const first = portfolios[0];
+  if (first) {
+    let spent = 0;
+    while (spent < MAX_CATCHUP_CRANKS_PER_PASS) {
+      const current = await getAccountData(conn, market);
+      if (settlementGap(current, entry.assetIndex) <= 0n) break;
+      const latest = parseAsset(current, assetEngineOffset(entry.assetIndex), entry.assetIndex);
+      const wall = await nowSlot(conn);
+      const batch = [];
+      for (let i = 0; i < CRANKS_PER_TX; i += 1) {
+        batch.push(
+          ixCrank(admin.publicKey, market, first, {
+            assetIndex: entry.assetIndex,
+            nowSlot: settleTarget(latest.slotLast + BigInt(i) * MAX_ACCRUAL_DT_SLOTS, wall),
+          }),
+        );
+      }
+      try {
+        await send(conn, [admin], batch, { label: `Settle ${entry.id}` });
+        cranked += CRANKS_PER_TX;
+        spent += CRANKS_PER_TX;
+      } catch {
+        break;
+      }
+    }
+  }
+
+  const after = await getAccountData(conn, market);
+  return { cranked, idle, behind: settlementGap(after, entry.assetIndex) };
 }
 
 /** Find every Percolator portfolio bound to this market group. */
@@ -246,9 +340,16 @@ async function pass(
       if (await hasOpenInterest(conn, entry)) {
         const portfolios = await discoverMarketPortfolios(conn, entry);
         const result = await crankMarket(conn, admin, entry, portfolios);
+        // `behind` is the number that matters. Anything above zero means the
+        // market is loss-stale and refusing new positions right now, however
+        // healthy the rest of the line looks.
+        const behind =
+          result.behind > 0n
+            ? ` ${RED}${result.behind} slots behind — refusing new positions${OFF}`
+            : "";
         console.log(
           `${entry.id.padEnd(9)} ${GREEN}cranked${OFF} ${result.cranked}/${portfolios.length} ` +
-            `${DIM}${result.idle} idle${OFF}`,
+            `${DIM}${result.idle} idle${OFF}${behind}`,
         );
       }
     } catch (err) {

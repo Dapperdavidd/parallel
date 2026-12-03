@@ -21,10 +21,20 @@
  *      every push — wrong authority, no SOL, an RPC refusing — and the index
  *      would look perfect while the engine's price stood still.
  *   3. How many markets could actually be traded right now?
+ *   4. Is any market loss-stale — settled behind its own clock, and therefore
+ *      refusing every new position while closes still work?
+ *
+ * The fourth is here because its absence cost days. USD/NGN refused every
+ * opening trade for about a week while the index was fresh, the keeper logged
+ * healthy passes, and every probe we had reported green: nothing looked at the
+ * one number that was wrong. See DECISIONS.md §7.33.
  *
  * Kept deliberately free of HTTP so it can be tested without a server.
  */
 
+import { Connection, PublicKey } from "@solana/web3.js";
+import { assetEngineOffset } from "./percolator.js";
+import { parseAsset, parseMarketGroup } from "../vendor/percolator-v16/index.js";
 import type { Store, StoredTick } from "./store/index.js";
 
 /**
@@ -65,6 +75,14 @@ export interface KeeperHealth {
   marketsTotal: number;
   /** Markets whose last pass failed to produce a price. */
   marketsPaused: number;
+  /**
+   * Markets settled behind their own `current_slot` while carrying exposure.
+   *
+   * Such a market refuses every risk-increasing trade with `EngineLockActive`
+   * and accepts closes, so it looks alive from the outside and cannot be
+   * traded. Populated by the caller, which has the chain reads.
+   */
+  marketsLossStale: string[];
 }
 
 const ageMs = (iso: string | null, now: number): number | null => {
@@ -87,6 +105,7 @@ export function judgeKeeper(
   ticks: StoredTick[],
   marketsTotal: number,
   now: number = Date.now(),
+  lossStale: string[] = [],
 ): KeeperHealth {
   const problems: string[] = [];
 
@@ -132,6 +151,12 @@ export function judgeKeeper(
 
   if (tradable === 0) problems.push("no market is tradable");
 
+  if (lossStale.length > 0) {
+    problems.push(
+      `settled behind its own clock, refusing new positions: ${lossStale.join(", ")}`,
+    );
+  }
+
   return {
     ok: problems.length === 0,
     problems,
@@ -143,6 +168,7 @@ export function judgeKeeper(
     marketsTradable: tradable,
     marketsTotal,
     marketsPaused: paused,
+    marketsLossStale: lossStale,
   };
 }
 
@@ -151,6 +177,7 @@ export async function keeperHealth(
   store: Store,
   marketIds: string[],
   now: number = Date.now(),
+  lossStale: string[] = [],
 ): Promise<KeeperHealth> {
   const ticks = await Promise.all(
     marketIds.map((id) => store.latestTick(id).catch(() => null)),
@@ -159,5 +186,45 @@ export async function keeperHealth(
     ticks.filter((tick): tick is StoredTick => tick !== null),
     marketIds.length,
     now,
+    lossStale,
   );
+}
+
+// ------------------------------------------------------------ loss-stale --
+
+/**
+ * Which markets are settled behind their own clock while carrying exposure.
+ *
+ * This is the condition that refuses every new position with
+ * `EngineLockActive` (0x15) while letting closes through, so a market in it
+ * looks alive to every other probe. It is read from the chain because it is
+ * not derivable from anything the store holds.
+ *
+ * An asset with no exposure cannot be loss-stale however far behind it is —
+ * which is why twelve of our markets sit two million slots back and trade
+ * perfectly. See DECISIONS.md §7.33.
+ */
+export async function lossStaleMarkets(
+  conn: Connection,
+  markets: { id: string; market: string; assetIndex: number }[],
+): Promise<string[]> {
+  const stale: string[] = [];
+  for (const entry of markets) {
+    try {
+      const info = await conn.getAccountInfo(new PublicKey(entry.market), "confirmed");
+      if (!info) continue;
+      const group = parseMarketGroup(info.data);
+      const asset = parseAsset(info.data, assetEngineOffset(entry.assetIndex), entry.assetIndex);
+      const exposed =
+        asset.oiEffLongQ > 0n ||
+        asset.oiEffShortQ > 0n ||
+        asset.storedPosCountLong > 0n ||
+        asset.storedPosCountShort > 0n;
+      if (exposed && asset.slotLast < group.currentSlot) stale.push(entry.id);
+    } catch {
+      // A market we cannot read is reported by the checks that own
+      // reachability, not misreported as healthy or as stale here.
+    }
+  }
+  return stale;
 }

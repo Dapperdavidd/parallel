@@ -2,6 +2,11 @@
  * Reproduce the second-position lock on an isolated market, then clear it.
  *
  *   npm run lock:repro
+ *   npm run lock:repro -- --seed=20000   # stop after opening a gap this big
+ *
+ * `--seed` builds the market, gives it a position, opens a settlement gap of
+ * roughly that many slots, prints the address and stops — so the real recovery
+ * tool can be exercised against a backlog without waiting a week for one.
  *
  * Nothing here touches the registry, the store, or any deployed market. It
  * creates its own market and portfolios, and leaves them behind as orphans.
@@ -74,6 +79,12 @@ const SIZE_Q = 100_000_000n;
  * (this x MAX_ACCRUAL_DT_SLOTS) is the number of transactions a recovery costs.
  */
 const CRANKS_PER_TX = 8;
+
+/** `--seed=<slots>`: open a gap this big and stop, for testing the recovery. */
+const seed = process.argv
+  .slice(2)
+  .find((a) => a.startsWith("--seed="))
+  ?.slice("--seed=".length);
 
 const conn = getConnection();
 const admin = loadOrCreateWallet("oracle-authority");
@@ -222,6 +233,26 @@ await send(conn, [admin], [ixCrank(admin.publicKey, market, pfA, { assetIndex: 0
 s = await show("after one keeper crank");
 check("the crank opened a gap", s.gap > 0n, `gap ${s.gap}`);
 check("the market is now loss-stale", s.lossStale);
+
+if (seed !== undefined) {
+  // Push `current_slot` far past what the asset can reach, which is the same
+  // thing the keeper's wall-clock crank does, only bigger and on purpose.
+  const ahead = BigInt(seed);
+  await send(
+    conn, [admin],
+    [ixCrank(admin.publicKey, market, pfA, {
+      assetIndex: 0,
+      nowSlot: BigInt(await conn.getSlot("confirmed")) + ahead,
+    })],
+    { label: `seed a ${seed}-slot gap` },
+  );
+  const seeded = await show("after seeding");
+  console.log(
+    `\n${BOLD}seeded${OFF} market ${market.toBase58()} gap ${seeded.gap}\n` +
+      `${DIM}  npm run crank:recover -- --market=${market.toBase58()} --dry-run${OFF}\n`,
+  );
+  process.exit(0);
+}
 
 console.log(`\n${BOLD}4. the fault${OFF}`);
 const refusal = await trade("third position", SIZE_Q);

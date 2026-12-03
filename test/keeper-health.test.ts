@@ -120,3 +120,24 @@ test("the freshness budget matches the web app's", () => {
   // refused every trade.
   assert.equal(MAX_TICK_AGE_MS, 6 * 60_000);
 });
+
+test("a loss-stale market is a fault, however fresh the index is", () => {
+  // The exact state USD/NGN was in for about a week: index written seconds
+  // ago, every probe green, and every new position refused on chain.
+  const health = judgeKeeper([tick()], 1, NOW, ["USD/NGN"]);
+  assert.equal(health.ok, false);
+  assert.deepEqual(health.marketsLossStale, ["USD/NGN"]);
+  assert.ok(
+    health.problems.some((p) => /refusing new positions/.test(p)),
+    health.problems.join("; "),
+  );
+});
+
+test("the loss-stale problem names which markets", () => {
+  const health = judgeKeeper([tick()], 2, NOW, ["USD/NGN", "USD/KES"]);
+  assert.match(health.problems.join(" "), /USD\/NGN, USD\/KES/);
+});
+
+test("no loss-stale market leaves a healthy keeper healthy", () => {
+  assert.equal(judgeKeeper([tick()], 1, NOW, []).ok, true);
+});

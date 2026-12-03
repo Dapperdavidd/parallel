@@ -33,10 +33,14 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { createHmac, createPrivateKey, sign, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { Keypair } from "@solana/web3.js";
+import { Connection, Keypair } from "@solana/web3.js";
 import { Turnkey } from "@turnkey/sdk-server";
 import { TurnkeySigner } from "@turnkey/solana";
-import { keeperHealth, type KeeperHealth } from "../lib/keeper-health.js";
+import {
+  keeperHealth,
+  lossStaleMarkets,
+  type KeeperHealth,
+} from "../lib/keeper-health.js";
 import { loadRegistry, type Registry } from "../lib/registry.js";
 import { openStore } from "../lib/store/index.js";
 import { refusalReason } from "../lib/signer-policy.js";
@@ -186,10 +190,22 @@ async function healthNow(registry: Registry): Promise<KeeperHealth> {
   const now = Date.now();
   if (healthCache && now - healthCache.at < HEALTH_CACHE_MS) return healthCache.value;
   try {
+    // Two reads: the store for whether the index is being written, and the
+    // chain for whether any market is refusing positions. Neither implies the
+    // other, and the second is the one that was missing.
+    const stale = await lossStaleMarkets(
+      new Connection(process.env.SOLANA_RPC_URL ?? "https://api.devnet.solana.com", "confirmed"),
+      registry.markets.map((market) => ({
+        id: market.id,
+        market: market.market,
+        assetIndex: market.assetIndex,
+      })),
+    );
     const value = await keeperHealth(
       openStore(),
       registry.markets.map((market) => market.id),
       now,
+      stale,
     );
     healthCache = { at: now, value };
     return value;
@@ -207,6 +223,7 @@ async function healthNow(registry: Registry): Promise<KeeperHealth> {
       marketsTradable: 0,
       marketsTotal: registry.markets.length,
       marketsPaused: 0,
+      marketsLossStale: [],
     };
   }
 }
@@ -244,6 +261,7 @@ async function handle(
         lastPushTx: health.lastPushTx,
         marketsTradable: health.marketsTradable,
         marketsPaused: health.marketsPaused,
+        marketsLossStale: health.marketsLossStale,
       },
     });
     return;
