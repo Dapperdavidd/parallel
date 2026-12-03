@@ -42,7 +42,8 @@
     "probe:funding": "node --env-file-if-exists=.env ./node_modules/.bin/tsx src/tools/funding-lock-probe.ts",
     "lock:state": "node --env-file-if-exists=.env ./node_modules/.bin/tsx src/tools/lock-state.ts",
     "lock:repro": "node --env-file-if-exists=.env ./node_modules/.bin/tsx src/tools/lock-repro.ts",
-    "crank:recover": "node --env-file-if-exists=.env ./node_modules/.bin/tsx src/tools/crank-recover.ts"
+    "crank:recover": "node --env-file-if-exists=.env ./node_modules/.bin/tsx src/tools/crank-recover.ts",
+    "market:replace": "node --env-file-if-exists=.env ./node_modules/.bin/tsx src/tools/market-replace.ts"
   },
   "dependencies": {
     "@solana/spl-token": "^0.4.9",
