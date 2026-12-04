@@ -253,13 +253,23 @@ export default function MarketsPage() {
                   {m.priceIsLastObserved && <i className="hstat-tag">last seen</i>}
                 </span>
                 {/* Source health: how many of the venues we asked answered
-                    with a price we kept. Two is the floor for a median. */}
+                    with a price we kept. Two is the floor for a median.
+                    `ads only` is a claim about *this* median, not about the
+                    market's configuration — see lib/server/venues.ts. */}
                 <span
                   className="mono"
                   style={{ color: m.sourceCount >= 3 ? "var(--ink2)" : "var(--amb)" }}
                   title={m.src.length > 0 ? m.src.join(", ") : "No source answered"}
                 >
                   {m.sourcesTried > 0 ? `${m.sourceCount}/${m.sourcesTried}` : "—"}
+                  {m.indicativeOnly === true && (
+                    <i
+                      className="hstat-tag"
+                      title="Every price in this median is an advertisement on a P2P board, not a trade on an order book."
+                    >
+                      ads only
+                    </i>
+                  )}
                 </span>
                 <span
                   className="mono"
@@ -287,6 +297,16 @@ export default function MarketsPage() {
               {m.paused && m.pausedBecause && (
                 <p className="mwhy">
                   <span aria-hidden>↳</span> {m.pausedBecause}
+                </p>
+              )}
+              {/* Audit item 23. Both sources being advertisement boards is a
+                  real weakness in the measurement, and a reader should not
+                  have to recognise venue names to find it out. */}
+              {m.indicativeOnly === true && (
+                <p className="mwhy">
+                  <span aria-hidden>↳</span> This price comes only from P2P boards, where a
+                  rate is what someone is asking rather than what anyone traded. Treat it as
+                  indicative.
                 </p>
               )}
             </div>

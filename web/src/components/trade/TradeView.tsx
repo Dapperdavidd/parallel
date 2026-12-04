@@ -159,6 +159,26 @@ export function TradeView({
         <MarketStats market={m} />
       </div>
 
+      {/* Audit item 23. Said on the screen where a position is taken, not
+          only in a tooltip: every venue behind this price is an advertisement
+          board. It is a property of the current median rather than of the
+          market, so it can appear and go away as sources come and go. */}
+      {m.indicativeOnly === true && (
+        <p
+          style={{
+            margin: 0,
+            padding: "0 16px 10px",
+            fontSize: 13,
+            color: "var(--amb)",
+            maxWidth: "80ch",
+          }}
+        >
+          <span aria-hidden>↳</span> Every price behind this index is an advertisement on a
+          P2P board — what someone is asking, not what anyone traded. There is no order book
+          here, so treat the rate as indicative and expect it to move.
+        </p>
+      )}
+
       {/* A threshold market settling on this index says so here, and links to
           the page where its outcome can be checked rather than believed. The
           wording stays careful: this terminal trades a leveraged position on

@@ -59,6 +59,11 @@ export interface LiveMarket {
   /** How many sources were in the median, and how many were tried. */
   sourceCount: number;
   sourcesTried: number;
+  /**
+   * Every source in this median is a P2P advertisement board, not an order
+   * book. Null when unknown. See `lib/server/venues.ts`.
+   */
+  indicativeOnly: boolean | null;
   ts: string | null;
   /** Seconds since the index last produced a figure for this market. */
   ageSeconds: number | null;
@@ -257,6 +262,11 @@ export interface MarketView extends Market {
   maxAgeSeconds: number | null;
   sourceCount: number;
   sourcesTried: number;
+  /**
+   * This price rests only on advertisement boards. A weaker measurement than
+   * one with an order book in it, and said so on screen.
+   */
+  indicativeOnly: boolean | null;
   /** Measured change over the last day, or null when there is not a day yet. */
   change24hPct: number | null;
   /** The engine's own price, in the quote scale. Null when unreadable. */
@@ -298,6 +308,7 @@ function unknownMarket(code: string): MarketView {
     maxAgeSeconds: null,
     sourceCount: 0,
     sourcesTried: 0,
+    indicativeOnly: null,
     change24hPct: null,
     mark: null,
     basisBps: null,
@@ -328,6 +339,7 @@ function overlay(base: Market, l: LiveMarket | undefined, loaded = true): Market
       maxAgeSeconds: null,
       sourceCount: 0,
       sourcesTried: 0,
+      indicativeOnly: null,
       change24hPct: null,
       mark: null,
       basisBps: null,
@@ -367,6 +379,7 @@ function overlay(base: Market, l: LiveMarket | undefined, loaded = true): Market
     maxAgeSeconds: l.maxAgeSeconds ?? null,
     sourceCount: l.sourceCount ?? l.sources.length,
     sourcesTried: l.sourcesTried ?? l.sources.length,
+    indicativeOnly: l.indicativeOnly ?? null,
     change24hPct: l.change24hPct,
     mark: l.mark,
     basisBps: l.basisBps,

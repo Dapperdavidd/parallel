@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { SOURCES, sourcesFor } from "../src/lib/sources.js";
@@ -216,4 +217,44 @@ test("a market resting entirely on P2P boards is declared, not discovered", () =
     SOURCES.filter((s) => s.market === market).every((s) => s.kind === "p2p"),
   );
   assert.deepEqual(indicativeOnly.sort(), ["USD/EGP", "USD/GHS", "USD/KES", "USD/PKR"]);
+});
+
+/**
+ * The web app's copy of the venue kinds.
+ *
+ * `src/` and `web/` are separate deployables and must not import each other,
+ * so `web/src/lib/server/venues.ts` repeats the `kind` of every source in
+ * order to tell a reader when a median rests only on advertisement boards.
+ * A source added here and not classified there would be silently excluded
+ * from that disclosure, which is the failure the disclosure exists to prevent
+ * — so the duplication is pinned rather than trusted.
+ */
+
+test("the web app classifies every source this side declares", () => {
+  const web = readFileSync("web/src/lib/server/venues.ts", "utf8");
+  const body = web.match(/VENUE_KINDS: Record<string, VenueKind> = \{([\s\S]*?)\n\};/);
+  assert.ok(body, "VENUE_KINDS is no longer a literal this test can read");
+
+  const mapped = new Map<string, string>();
+  for (const line of body[1]!.split("\n")) {
+    const entry = line.match(/^\s*(\w+):\s*"(exchange|p2p)",/);
+    if (entry) mapped.set(entry[1]!, entry[2]!);
+  }
+
+  for (const source of SOURCES) {
+    assert.equal(
+      mapped.get(source.id),
+      source.kind,
+      `web/src/lib/server/venues.ts classifies ${source.id} as ` +
+        `${mapped.get(source.id) ?? "nothing"}, but it is a ${source.kind} here. ` +
+        "An unclassified source is left out of the advertisement-board disclosure.",
+    );
+  }
+
+  // The other direction: a venue removed here but left there would keep a
+  // stale classification alive for an id that can never arrive.
+  const live = new Set(SOURCES.map((s) => s.id));
+  for (const id of mapped.keys()) {
+    assert.ok(live.has(id), `${id} is classified in the web app but no longer a source here`);
+  }
 });

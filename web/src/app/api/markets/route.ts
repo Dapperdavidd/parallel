@@ -12,6 +12,7 @@ import {
 import { engineMarks } from "@/lib/server/marks";
 import { CEILINGS, route } from "@/lib/server/request";
 import { ok } from "@/lib/server/respond";
+import { indicativeOnly } from "@/lib/server/venues";
 
 /**
  * F7 — the market board, from the live index.
@@ -68,6 +69,13 @@ export interface LiveMarket {
   /** How many sources were in the median, and how many we tried. */
   sourceCount: number;
   sourcesTried: number;
+  /**
+   * True when every source in this median is a P2P advertisement board rather
+   * than an order book — a weaker measurement, and one a reader is entitled to
+   * be told about. Null when there is no median, or when a source id is not
+   * one this half of the app can classify. See `lib/server/venues.ts`.
+   */
+  indicativeOnly: boolean | null;
   ts: string | null;
   /** Seconds since the index last produced a figure for this market. */
   ageSeconds: number | null;
@@ -214,6 +222,7 @@ export const GET = route(
         sources: t?.sourcesUsed ?? [],
         sourceCount: t?.sourcesUsed?.length ?? 0,
         sourcesTried: t?.breakdown?.length ?? t?.sourcesUsed?.length ?? 0,
+        indicativeOnly: indicativeOnly(t?.sourcesUsed ?? []),
         lastPrice: lastPrices[i]?.median ?? null,
         lastPriceAt: lastPrices[i]?.ts ?? null,
         lastPriceAgeSeconds: lastPrices[i]?.ts
