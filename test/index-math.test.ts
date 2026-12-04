@@ -32,9 +32,20 @@ const NGN: MarketDef = {
   maxLeverage: 5,
 };
 
-const reading = (id: string, rate: number | null, error?: string): SourceReading => ({
+/**
+ * `operator` defaults to the source's own id, so each reading is an
+ * independent venue unless a test deliberately says otherwise. The
+ * same-operator cases pass it explicitly.
+ */
+const reading = (
+  id: string,
+  rate: number | null,
+  error?: string,
+  operator?: string,
+): SourceReading => ({
   id,
   label: id,
+  operator: operator ?? id,
   kind: "street",
   ok: rate !== null,
   ...(rate !== null ? { rate } : {}),
@@ -166,4 +177,92 @@ test("a paused market is never pushed on-chain", () => {
   const verdict = shouldPush(paused, { unitPriceUsd: 0.5, at: 0 });
   assert.equal(verdict.push, false);
   assert.match(verdict.reason, /paused_few_sources/);
+});
+
+/**
+ * Rule 4b: distinct operators, not just distinct feeds.
+ *
+ * `USD/BRL` shipped with Binance spot and Binance P2P as its only two sources.
+ * It satisfied the two-source minimum with one company's view of the market,
+ * and the pause copy told traders we would not quote without "independent
+ * price sources" — a promise the arithmetic never checked. Audit item 23.
+ */
+
+test("two feeds from one operator do not make an index", () => {
+  const tick = computeIndex(
+    NGN,
+    [
+      reading("binance_spot", 1_450, undefined, "binance"),
+      reading("binance_p2p", 1_452, undefined, "binance"),
+    ],
+    1_380,
+  );
+  assert.equal(tick.status, "paused_few_operators");
+  assert.equal(tick.median, null, "a paused market must not publish a price");
+  assert.match(tick.reason ?? "", /only 1 operator/);
+  assert.match(tick.reason ?? "", /binance/);
+});
+
+test("the same two feeds plus one independent venue do", () => {
+  const tick = computeIndex(
+    NGN,
+    [
+      reading("binance_spot", 1_450, undefined, "binance"),
+      reading("binance_p2p", 1_452, undefined, "binance"),
+      reading("quidax", 1_451, undefined, "quidax"),
+    ],
+    1_380,
+  );
+  assert.equal(tick.status, "ok");
+  assert.equal(tick.median, 1_451);
+});
+
+test("the operator rule is applied after outliers are dropped, not before", () => {
+  // Three operators arrive and one is thrown out for deviating, leaving two
+  // feeds from one company. Checking before the drop would have passed this.
+  const tick = computeIndex(
+    NGN,
+    [
+      reading("binance_spot", 1_450, undefined, "binance"),
+      reading("binance_p2p", 1_451, undefined, "binance"),
+      reading("quidax", 1_800, undefined, "quidax"),
+    ],
+    1_380,
+  );
+  assert.equal(tick.status, "paused_few_operators");
+  assert.deepEqual(
+    tick.dropped.map((d) => d.id),
+    ["quidax"],
+    "the dropped source should still be reported",
+  );
+});
+
+test("the operator count is of surviving sources, not of everything asked", () => {
+  // An independent venue that failed to answer cannot be counted towards
+  // independence just because it was configured.
+  const tick = computeIndex(
+    NGN,
+    [
+      reading("binance_spot", 1_450, undefined, "binance"),
+      reading("binance_p2p", 1_452, undefined, "binance"),
+      reading("quidax", null, "timeout", "quidax"),
+    ],
+    1_380,
+  );
+  assert.equal(tick.status, "paused_few_operators");
+  assert.deepEqual(tick.failed.map((f) => f.id), ["quidax"]);
+});
+
+test("a paused-for-operators market still reports what it saw", () => {
+  // The breakdown is the evidence a reader needs to check the claim.
+  const tick = computeIndex(
+    NGN,
+    [
+      reading("binance_spot", 1_450, undefined, "binance"),
+      reading("binance_p2p", 1_452, undefined, "binance"),
+    ],
+    1_380,
+  );
+  assert.equal(tick.breakdown.length, 2);
+  assert.equal(tick.official, 1_380);
 });

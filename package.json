@@ -27,6 +27,7 @@
     "backfill": "node --env-file-if-exists=.env ./node_modules/.bin/tsx src/services/backfill-official.ts",
     "store:check": "node --env-file-if-exists=.env ./node_modules/.bin/tsx src/tools/store-check.ts",
     "sources:probe": "node --env-file-if-exists=.env ./node_modules/.bin/tsx src/tools/probe-sources.ts",
+    "sources:independence": "node --env-file-if-exists=.env ./node_modules/.bin/tsx src/tools/source-independence.ts",
     "dns:check": "node --env-file-if-exists=.env ./node_modules/.bin/tsx src/tools/dns-check.ts",
     "signer": "node --env-file-if-exists=.env ./node_modules/.bin/tsx src/services/signer.ts",
     "cloud": "node scripts/cloud-services.mjs",

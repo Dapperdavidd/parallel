@@ -15,6 +15,17 @@ import type { SourceReading } from "./sources.js";
 
 export const OUTLIER_PCT = 3;
 export const MIN_SOURCES = 2;
+/**
+ * Distinct operators required, not just distinct feeds.
+ *
+ * Two readings from the same company are one opinion with two URLs. `USD/BRL`
+ * had exactly that: Binance spot and Binance P2P were its only sources, so it
+ * met the two-source minimum with a single operator's view — while the pause
+ * copy promised traders we would not quote without "independent price
+ * sources". Audit item 23. A median over one operator is not agreement, it is
+ * a quote.
+ */
+export const MIN_OPERATORS = 2;
 export const OFFICIAL_BAND_PCT = 15;
 export const PUSH_MOVE_PCT = 0.1;
 export const PUSH_MAX_AGE_MS = 10 * 60 * 1000;
@@ -22,6 +33,7 @@ export const PUSH_MAX_AGE_MS = 10 * 60 * 1000;
 export type IndexStatus =
   | "ok"
   | "paused_few_sources"
+  | "paused_few_operators"
   | "paused_official_band";
 
 export interface DroppedSource {
@@ -118,6 +130,25 @@ export function computeIndex(
       dropped,
       status: "paused_few_sources",
       reason: `${kept.length} source(s) left after the ${OUTLIER_PCT}% outlier rule, need ${MIN_SOURCES}`,
+    };
+  }
+
+  /**
+   * Rule 4b: the surviving sources must come from different operators.
+   *
+   * Checked after outlier removal, not before, because the rule has to hold
+   * over the readings the median is actually taken from. A market can start a
+   * pass with three operators and finish it with one.
+   */
+  const operators = new Set(kept.map((r) => r.operator));
+  if (operators.size < MIN_OPERATORS) {
+    return {
+      ...base,
+      dropped,
+      status: "paused_few_operators",
+      reason:
+        `${kept.length} source(s) but only ${operators.size} operator(s) ` +
+        `(${[...operators].join(", ")}), need ${MIN_OPERATORS}`,
     };
   }
 

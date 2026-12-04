@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { SOURCES, sourcesFor } from "../src/lib/sources.js";
 import { LAUNCH_MARKETS } from "../src/lib/markets.js";
-import { MIN_SOURCES } from "../src/lib/index-math.js";
+import { MIN_OPERATORS, MIN_SOURCES } from "../src/lib/index-math.js";
 
 /**
  * What a price source is allowed to be.
@@ -157,4 +157,63 @@ test("every source declares a denomination at all", () => {
       `${source.id} has no usable denomination: ${String(source.quotes)}`,
     );
   }
+});
+
+/**
+ * Independence, as configured rather than as hoped.
+ *
+ * `USD/BRL` shipped with Binance spot and Binance P2P as its only sources: two
+ * feeds, one company, and a pause message promising traders "independent price
+ * sources". `computeIndex` now refuses to publish a median over fewer than
+ * `MIN_OPERATORS` operators, which is the right behaviour at runtime — but a
+ * market configured that way would simply be dark forever, and nothing would
+ * say why until somebody read the logs. These fail at build time instead.
+ */
+
+test("every market can reach at least two independent operators", () => {
+  const markets = new Set(SOURCES.map((s) => s.market));
+  for (const market of markets) {
+    const operators = new Set(
+      SOURCES.filter((s) => s.market === market).map((s) => s.operator),
+    );
+    assert.ok(
+      operators.size >= MIN_OPERATORS,
+      `${market} has ${operators.size} operator(s) (${[...operators].join(", ")}). ` +
+        `It can never publish a price: computeIndex needs ${MIN_OPERATORS}. ` +
+        "Add a venue run by somebody else, or take the market out of the board.",
+    );
+  }
+});
+
+test("every source declares who runs it", () => {
+  for (const source of SOURCES) {
+    assert.ok(
+      typeof source.operator === "string" && source.operator.length > 0,
+      `${source.id} has no operator, so it cannot be counted for independence`,
+    );
+  }
+});
+
+test("Binance spot and Binance P2P are known to be the same operator", () => {
+  // The specific pair that caused this. If somebody splits them apart, the
+  // operator rule stops meaning anything.
+  const binance = SOURCES.filter((s) => s.id === "binance_spot" || s.id === "binance_p2p");
+  assert.ok(binance.length > 0, "neither Binance feed is configured any more");
+  for (const source of binance) {
+    assert.equal(source.operator, "binance", `${source.id} must be attributed to binance`);
+  }
+});
+
+test("a market resting entirely on P2P boards is declared, not discovered", () => {
+  /**
+   * These four have two operators but both are advertisement boards, where a
+   * price is what somebody is asking rather than what anybody traded. That is
+   * a weaker claim than an order book and the audit asks for it to be said out
+   * loud, so the list is pinned here: adding to it should be a deliberate act
+   * with a disclosure to match, not a side effect of adding a source.
+   */
+  const indicativeOnly = [...new Set(SOURCES.map((s) => s.market))].filter((market) =>
+    SOURCES.filter((s) => s.market === market).every((s) => s.kind === "p2p"),
+  );
+  assert.deepEqual(indicativeOnly.sort(), ["USD/EGP", "USD/GHS", "USD/KES", "USD/PKR"]);
 });

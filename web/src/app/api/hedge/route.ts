@@ -1,5 +1,5 @@
 import { listMarkets, recordHedge } from "@/lib/server/data";
-import { warn } from "@/lib/server/log";
+import { confirmedButUnrecorded, fileConfirmed } from "@/lib/server/filing";
 import { holdQuote } from "@/lib/server/quotes";
 import { CEILINGS, readJson, route } from "@/lib/server/request";
 import { ok, reject } from "@/lib/server/respond";
@@ -97,43 +97,36 @@ export const POST = route("hedge.write", { ceiling: CEILINGS.write }, async ({ r
     );
   }
 
-  // Write first, spend second — same reasoning as `/api/trades`. The position
-  // is already open; a failure to file the intent must leave the caller able
-  // to retry rather than burning the quote behind a confirmed trade.
-  try {
-    await recordHedge({
-      wallet: trade.wallet,
-      marketId: trade.marketId,
-      // The server's arithmetic, so a receipt cannot claim more than the
-      // position bought. Within COVERAGE_TOLERANCE of what the client sent.
-      amountLocal: coveredLocal,
-      amountUsd: trade.sizeUsdc,
-      dueDate: input.dueDate,
-      txSignature: trade.txSignature,
-      createdAt: trade.ts,
-    });
-  } catch (error) {
-    warn({
+  // Write first, spend second — same reasoning, and now the same code, as
+  // `/api/trades`. See `lib/server/filing.ts`.
+  const hedge = { ...trade, amountLocal: coveredLocal, dueDate: input.dueDate };
+  const filed = await fileConfirmed({
+    outcome: hedge,
+    record: () =>
+      recordHedge({
+        wallet: trade.wallet,
+        marketId: trade.marketId,
+        // The server's arithmetic, so a receipt cannot claim more than the
+        // position bought. Within COVERAGE_TOLERANCE of what the client sent.
+        amountLocal: coveredLocal,
+        amountUsd: trade.sizeUsdc,
+        dueDate: input.dueDate,
+        txSignature: trade.txSignature,
+        createdAt: trade.ts,
+      }),
+    spend: held.spend,
+    failureDetail:
+      "Your position is confirmed on chain. We could not file the hedge details yet; " +
+      "the position is real either way and will appear in your portfolio.",
+    context: {
       event: "hedge_record_failed",
       signature: trade.txSignature,
       market: trade.marketId,
-      detail: error instanceof Error ? error.message : "unknown",
-    });
-    return new Response(
-      JSON.stringify({
-        hedge: { ...trade, amountLocal: coveredLocal, dueDate: input.dueDate },
-        recorded: false,
-        detail:
-          "Your position is confirmed on chain. We could not file the hedge details yet; " +
-          "the position is real either way and will appear in your portfolio.",
-      }),
-      { status: 202, headers: { "content-type": "application/json", "Cache-Control": "no-store" } },
-    );
-  }
-
-  held.spend();
-  return ok({
-    hedge: { ...trade, amountLocal: coveredLocal, dueDate: input.dueDate },
-    recorded: true,
+    },
   });
+
+  if (!filed.recorded) {
+    return confirmedButUnrecorded({ hedge, recorded: false, detail: filed.detail });
+  }
+  return ok({ hedge, recorded: true });
 });

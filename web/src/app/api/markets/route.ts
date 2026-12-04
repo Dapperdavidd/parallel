@@ -126,6 +126,16 @@ function pausedBecause(status: string, reason: string | null): string | null {
       "quote a price. Trading reopens by itself when they come back."
     );
   }
+  if (status === "paused_few_operators") {
+    // Said as a different thing from "not enough sources", because it is one:
+    // the venues answered, they just all belong to the same company, and a
+    // median over one operator is a quote rather than agreement.
+    return (
+      "The prices we can reach for this market all come from the same operator, so we " +
+      "cannot check them against an independent venue. We will not quote a price we " +
+      "cannot corroborate."
+    );
+  }
   if (status === "paused_official_band") {
     return (
       "The street price has moved far enough from the published official rate that we " +
