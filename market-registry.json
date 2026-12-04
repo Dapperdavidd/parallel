@@ -11,20 +11,36 @@
       "unitLabel": "kNGN",
       "status": "live",
       "maxLeverage": 5,
-      "market": "BhL8A1bHXkWNtA1uisKBWnMBDsq94xL1q7uAwtpiFmPL",
-      "vault": "Ck1yEKah1LJ7e14ST4jKtKfNtDKhKWmCru4R9THf2Z8u",
+      "market": "H85FXzricA8TEzWXDnRcXCmovfzFskd3jA4LeCnWQ831",
+      "vault": "5t4yfQCqG6TwR1eYnbxqENtpiFK4jdj1SPytADRreEHw",
       "assetIndex": 0,
       "authMarkWire": "short",
-      "initialPriceE6": "694815",
-      "createdAt": "2026-11-27T13:18:40.843Z",
+      "initialPriceE6": "690608",
+      "createdAt": "2026-12-03T15:13:45.610Z",
       "liquidityVault": {
         "authority": "HtmEV5b5xygzheNM44eTm1LH25kkt7fae3XTxGjo4gaH",
-        "portfolio": "BtnvHDBPNzsjQ1JMXcm3MgAtn7RGcHKPka27nYJVuVy4",
+        "portfolio": "3GmxoXBAPRRjS3KBPhuw2HuSnyydwGeeUbzkpwva7wMb",
         "capitalAtoms": "50000000000",
         "maxNotionalUsdc": 5000,
         "maxOpenInterestUsdc": 50000,
-        "createdAt": "2026-11-27T13:23:01.251Z"
-      }
+        "createdAt": "2026-12-03T15:13:45.610Z"
+      },
+      "supersedes": [
+        {
+          "market": "BhL8A1bHXkWNtA1uisKBWnMBDsq94xL1q7uAwtpiFmPL",
+          "vault": "Ck1yEKah1LJ7e14ST4jKtKfNtDKhKWmCru4R9THf2Z8u",
+          "liquidityVault": {
+            "authority": "HtmEV5b5xygzheNM44eTm1LH25kkt7fae3XTxGjo4gaH",
+            "portfolio": "BtnvHDBPNzsjQ1JMXcm3MgAtn7RGcHKPka27nYJVuVy4",
+            "capitalAtoms": "50000000000",
+            "maxNotionalUsdc": 5000,
+            "maxOpenInterestUsdc": 50000,
+            "createdAt": "2026-11-27T13:23:01.251Z"
+          },
+          "retiredAt": "2026-12-04T06:13:23.358Z",
+          "reason": "settled ~2M slots behind its own clock; loss-stale, refused new positions"
+        }
+      ]
     },
     {
       "id": "USD/ZAR",
