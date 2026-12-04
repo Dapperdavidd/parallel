@@ -50,7 +50,7 @@ create table if not exists index_ticks (
   unit_price_usd double precision,             -- what Percolator is told
   official      double precision,
   premium       double precision,              -- percent over official
-  status        text not null,                 -- ok | paused_few_sources | paused_official_band
+  status        text not null,                 -- ok | paused_few_sources | paused_few_operators | paused_official_band
   reason        text,
   sources_used  text[] not null default '{}',
   breakdown     jsonb not null default '[]',   -- every reading, including failures
