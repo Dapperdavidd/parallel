@@ -35,6 +35,9 @@ const PAGES = [
   "/app/trade?m=NGN",
   "/app/portfolio",
   "/app/hedge",
+  "/app/threshold/ngn-1450-2026-12-04",
+  "/proof",
+  "/proof/ngn-1450-2026-12-04",
 ];
 
 const WIDTHS = [390, 1512];

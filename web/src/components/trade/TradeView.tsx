@@ -253,7 +253,7 @@ export function TradeView({
             at. Grid areas in design.css do the reordering. */}
         <BottomPanel market={m} />
         <TradesFeed market={m} />
-        <TradeTicket market={m} />
+        <TradeTicket market={m} initialSide={params.get("side") === "short" ? "short" : "long"} />
       </div>
     </div>
   );

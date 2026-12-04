@@ -63,7 +63,21 @@ const STAGE_WORDS: Record<TradeStage, string> = {
   done: "Done",
 };
 
-export function TradeTicket({ market }: { market: MarketView }) {
+export function TradeTicket({
+  market,
+  initialSide = "long",
+}: {
+  market: MarketView;
+  /**
+   * Which side the ticket opens on.
+   *
+   * Set by the threshold view, which sends somebody here with a direction
+   * already in mind. It is the *initial* side and nothing more — the buttons
+   * still work, because arriving from a question about the rate is not consent
+   * to a particular trade.
+   */
+  initialSide?: "long" | "short";
+}) {
   const { signedIn } = useDemo();
   const toast = useToast();
   const router = useRouter();
@@ -71,7 +85,7 @@ export function TradeTicket({ market }: { market: MarketView }) {
   const { walletBalance, snapshot, reload } = useChainPortfolio();
   const { preferences, set: setPreference } = usePreferences();
 
-  const [side, setSide] = useState<"long" | "short">("long");
+  const [side, setSide] = useState<"long" | "short">(initialSide);
   const [size, setSize] = useState(500);
   const [lev, setLev] = useState(2);
   const [reviewing, setReviewing] = useState(false);

@@ -250,6 +250,14 @@ export default async function ProofPage({
                     `${when(market.resolvesAt)}. The rules it will be judged by are below, ` +
                     `published in advance.`}
               </p>
+              {!due && (
+                <p style={{ margin: "10px 0 0", maxWidth: "68ch" }}>
+                  <Link href={`/app/threshold/${market.id}`} className="doc-link">
+                    Take a view on this question
+                  </Link>{" "}
+                  — as a leveraged position on the index, not a binary payout.
+                </p>
+              )}
             </div>
           )}
 

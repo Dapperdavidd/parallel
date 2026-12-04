@@ -116,7 +116,13 @@ export default async function ResolutionsPage() {
             })}
           </div>
 
-          <p style={{ marginTop: 32, fontSize: 15, color: "var(--ink3)" }}>
+          <p style={{ marginTop: 24, fontSize: 15, color: "var(--ink3)" }}>
+            A view on an open question is taken as a leveraged position on the index it settles
+            on, not as a binary payout. Each market above links to its own page, which says so
+            before it offers a side.
+          </p>
+
+          <p style={{ marginTop: 20, fontSize: 15, color: "var(--ink3)" }}>
             The question, threshold and deciding moment for each market are fixed in{" "}
             <code className="mono">threshold-markets.json</code> in the source repository before
             it opens. Resolution is run by Parallel; the trail is independently checkable, the
