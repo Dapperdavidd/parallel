@@ -100,6 +100,7 @@ Being clear about this is cheaper than being asked.
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | How the pieces fit, and the two environment modes |
 | [docs/API.md](docs/API.md) | Every HTTP endpoint, its schema, its limits and its errors |
 | [docs/OPERATIONS.md](docs/OPERATIONS.md) | Running it: objectives, incidents, backups, deployment |
+| [DECEMBER.md](DECEMBER.md) | The hackathon baseline commit, what was built since, and the on-chain evidence |
 | [CHANGELOG.md](CHANGELOG.md) | What changed, and when |
 | [PHASE-1-REPORT.md](PHASE-1-REPORT.md) | What the feasibility spikes proved on devnet |
 
