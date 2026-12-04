@@ -184,11 +184,20 @@ before 1 December; what the window added to them is listed above.
 - **Devnet only.** The web application enforces it. Mainnet is a separate
   release gate with funding, legal, key-custody and review conditions that are
   not met.
-- **Open interest on untraded markets is not customer volume.** Each replaced
-  market carries a small position opened by the oracle authority's own test
-  portfolios. It is there because a market with no exposure is never settled,
-  and an unsettled market breaks on its first real trade. It is a workaround,
-  not a feature, and it is real on-chain exposure rather than a display figure.
+- **Only USD/NGN is actively settled; the other twelve are deployed but
+  unproven.** The engine settles an asset only while it carries exposure, and
+  the keeper's settlement budget is shared across every exposed market. With
+  all thirteen carrying a position the budget was spread too thin and all
+  thirteen drifted into refusing trades within three hours; with one, that
+  market holds a settlement gap of zero and tracks the chain clock to within a
+  single keeper pass. So a position is deliberately held on USD/NGN and the
+  other twelve are left flat. A flat market accrues latent staleness and its
+  first trade will open a gap the size of it, which `npm run crank:recover`
+  clears in about a minute per market. USD/NGN is the market to demonstrate.
+- **Open interest on USD/NGN is partly ours, not customers'.** The held
+  position belongs to the oracle authority's own portfolios. It is real
+  on-chain exposure rather than a display figure, and it is a workaround for
+  the settlement behaviour above, not a feature.
 - **Email sign-in and wallet export are unverified end to end.** The chain path
   is covered; the Privy one-time-code flow is not.
 - **Oracle source independence is asserted, not measured.** Several sources are
