@@ -173,9 +173,38 @@ const MAX_CATCHUP_CRANKS_PER_PASS = 64;
  * Asking for no more than the asset can reach keeps the two in step, so the
  * gap never opens. See DECISIONS.md §7.33.
  */
-function settleTarget(slotLast: bigint, wallClock: bigint): bigint {
-  const reachable = slotLast + MAX_ACCRUAL_DT_SLOTS;
-  return reachable < wallClock ? reachable : wallClock;
+export function settleTarget(
+  slotLast: bigint,
+  currentSlot: bigint,
+  wallClock: bigint,
+): bigint {
+  /**
+   * Two floors and a ceiling, and the first floor is the one §7.33 missed.
+   *
+   * The engine refuses a crank whose `now_slot` is below `header.current_slot`
+   * (`accrue_asset_to_not_atomic` → `InvalidConfig`). So on a market that has
+   * *already* opened a gap, asking for `slot_last + 10` — far below
+   * `current_slot` — is rejected outright. Every catch-up crank the keeper
+   * sent failed, the loop's `catch` swallowed it, and the gap grew unchecked
+   * while the logs looked quiet. That is how thirteen markets reached a gap of
+   * 19,000 with a keeper cranking them every two minutes.
+   *
+   * Asking for exactly `current_slot` is accepted, accrues `slot_last` by up
+   * to ten, and cannot raise `current_slot` because the value is already
+   * there. So the gap falls by ten per crank and can never widen — which is
+   * what `crank:recover` has always done, and what the keeper should have been
+   * doing.
+   *
+   * With no gap, one accrual step past `slot_last` moves both together, so a
+   * market that is merely behind the wall clock catches up without ever
+   * opening a gap.
+   *
+   * Never returns less than `current_slot`, so a lagging RPC cannot rewind
+   * settlement or produce a rejected crank.
+   */
+  const step = slotLast + MAX_ACCRUAL_DT_SLOTS;
+  const reachable = step < wallClock ? step : wallClock;
+  return reachable > currentSlot ? reachable : currentSlot;
 }
 
 /** How far behind its own clock a market's asset is. Zero is healthy. */
@@ -208,8 +237,15 @@ export async function crankMarket(
   const asset = parseAsset(data, assetEngineOffset(entry.assetIndex), entry.assetIndex);
 
   // Nothing open means nothing to settle — and, just as important, nothing to
-  // make stale. An unexposed asset cannot be loss-stale however far behind it
-  // is, which is why the twelve markets nobody has traded are healthy.
+  /**
+   * Nothing open means nothing to settle. It does not mean nothing is wrong.
+   *
+   * An unexposed asset cannot be loss-stale however far behind it is, so
+   * skipping it is correct. But it is *not* evidence of health, which is how
+   * this was read for a week: twelve untraded markets looked fine and each was
+   * holding a latent gap the size of its idle time, waiting for a first trade
+   * to arm it. See DECISIONS.md §7.41.
+   */
   if (asset.oiEffLongQ === 0n && asset.oiEffShortQ === 0n) {
     return { cranked: 0, idle: portfolios.length, behind: 0n };
   }
@@ -220,7 +256,8 @@ export async function crankMarket(
     try {
       const current = await getAccountData(conn, market);
       const latest = parseAsset(current, assetEngineOffset(entry.assetIndex), entry.assetIndex);
-      const target = settleTarget(latest.slotLast, await nowSlot(conn));
+      const group = parseMarketGroup(current);
+      const target = settleTarget(latest.slotLast, group.currentSlot, await nowSlot(conn));
       await send(conn, [admin], [ixCrank(admin.publicKey, market, pf, { nowSlot: target })], {
         label: `Crank ${entry.id}`,
       });
@@ -243,13 +280,24 @@ export async function crankMarket(
       const current = await getAccountData(conn, market);
       if (settlementGap(current, entry.assetIndex) <= 0n) break;
       const latest = parseAsset(current, assetEngineOffset(entry.assetIndex), entry.assetIndex);
+      const group = parseMarketGroup(current);
       const wall = await nowSlot(conn);
+      /**
+       * While a gap exists every instruction in the batch carries the same
+       * target — `current_slot` — because that is the only value the engine
+       * accepts, and identical targets make the cranks order-independent. Once
+       * the gap is closed the same function starts stepping forward instead.
+       */
       const batch = [];
       for (let i = 0; i < CRANKS_PER_TX; i += 1) {
         batch.push(
           ixCrank(admin.publicKey, market, first, {
             assetIndex: entry.assetIndex,
-            nowSlot: settleTarget(latest.slotLast + BigInt(i) * MAX_ACCRUAL_DT_SLOTS, wall),
+            nowSlot: settleTarget(
+              latest.slotLast + BigInt(i) * MAX_ACCRUAL_DT_SLOTS,
+              group.currentSlot,
+              wall,
+            ),
           }),
         );
       }
@@ -257,7 +305,20 @@ export async function crankMarket(
         await send(conn, [admin], batch, { label: `Settle ${entry.id}` });
         cranked += CRANKS_PER_TX;
         spent += CRANKS_PER_TX;
-      } catch {
+      } catch (err) {
+        /**
+         * Say why it stopped.
+         *
+         * This used to be a bare `catch { break }`. Every catch-up crank was
+         * being rejected by the engine for asking below `current_slot`, and
+         * because the failure was swallowed the keeper reported a clean pass
+         * while thirteen markets drifted into refusing trades. A loop that
+         * gives up silently is indistinguishable from one with nothing to do.
+         */
+        const message = err instanceof Error ? err.message : String(err);
+        console.warn(
+          `[keeper] settle ${entry.id} stopped after ${spent} cranks: ${message.split("\n")[0]}`,
+        );
         break;
       }
     }

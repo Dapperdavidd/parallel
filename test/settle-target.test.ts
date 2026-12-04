@@ -1,67 +1,98 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { MAX_ACCRUAL_DT_SLOTS } from "../src/lib/percolator.js";
+import { settleTarget } from "../src/services/keeper.js";
 
 /**
- * The one-line bug, pinned.
+ * What a crank may ask for, pinned against the real function.
  *
- * A crank sets `header.current_slot` to whatever `now_slot` it is passed,
- * while the asset accrues forward by at most `max_accrual_dt_slots`. Asking
- * to settle to the wall clock on an asset that is behind therefore moves the
- * finish line to the present and leaves the asset where it was — and an
- * exposed asset with `slot_last < current_slot` refuses every risk-increasing
- * trade with `EngineLockActive`.
+ * This file used to **reimplement** `settleTarget` rather than import it, with
+ * a comment admitting the two could drift. They drifted. The keeper's version
+ * was changed to clamp to `slot_last + 10`, which stops a gap opening but is
+ * rejected outright by the engine once a gap already exists — and the copy
+ * here kept passing while thirteen live markets reached a gap of 19,000 with a
+ * keeper cranking them every two minutes. A test that reimplements its subject
+ * cannot catch that, so now it imports it.
  *
- * `settleTarget` is deliberately not exported from the keeper (it is an
- * implementation detail of `crankMarket`), so the rule is restated here. If
- * the two ever drift, the live behaviour is what breaks, which is why the
- * reproduction in `npm run lock:repro` exists alongside this.
+ * The two rules the engine enforces, from
+ * `accrue_asset_to_not_atomic`:
+ *
+ *   - `now_slot < header.current_slot` → refused
+ *   - the asset accrues forward by at most `max_accrual_dt_slots` (ten)
+ *
+ * and `current_slot` is then set to `now_slot`.
  */
-const settleTarget = (slotLast: bigint, wallClock: bigint): bigint => {
-  const reachable = slotLast + MAX_ACCRUAL_DT_SLOTS;
-  return reachable < wallClock ? reachable : wallClock;
-};
 
-test("a crank never asks for more than the asset can accrue", () => {
-  // Two million slots behind, which is where USD/NGN actually was.
+test("with no gap, it steps one accrual forward and keeps the gap at zero", () => {
+  const slotLast = 1_000_000n;
+  const target = settleTarget(slotLast, slotLast, 9_000_000n);
+  assert.equal(target, slotLast + MAX_ACCRUAL_DT_SLOTS);
+  // current_slot becomes the target and slot_last accrues to the same place.
+  assert.equal(target - (slotLast + MAX_ACCRUAL_DT_SLOTS), 0n);
+});
+
+test("asking for the wall clock is still the original bug", () => {
   const slotLast = 526_925_438n;
   const wall = 528_954_604n;
-  const target = settleTarget(slotLast, wall);
-  assert.equal(target, slotLast + MAX_ACCRUAL_DT_SLOTS);
-  assert.notEqual(target, wall, "asking for the wall clock is the bug");
+  assert.notEqual(settleTarget(slotLast, slotLast, wall), wall);
 });
 
-test("the gap it leaves behind is zero, not the distance to now", () => {
-  // current_slot becomes the target; slot_last accrues to the same place.
+test("with a gap, it asks for current_slot — the only value the engine accepts", () => {
+  // The live state: slot_last 19,000 behind its own current_slot.
+  const slotLast = 529_300_000n;
+  const currentSlot = slotLast + 19_000n;
+  const target = settleTarget(slotLast, currentSlot, currentSlot + 800n);
+  assert.equal(target, currentSlot, "below current_slot the crank is refused");
+});
+
+test("with a gap, the gap shrinks and cannot widen", () => {
   const slotLast = 1_000_000n;
-  const target = settleTarget(slotLast, 9_000_000n);
+  const currentSlot = slotLast + 19_000n;
+  const target = settleTarget(slotLast, currentSlot, currentSlot + 500n);
+  // current_slot is set to the target, which it already equals, so it does not
+  // move; slot_last accrues ten.
+  const newCurrent = target;
   const newSlotLast = slotLast + MAX_ACCRUAL_DT_SLOTS;
-  assert.equal(target - newSlotLast, 0n);
+  assert.equal(newCurrent, currentSlot, "current_slot must not rise");
+  assert.equal(newCurrent - newSlotLast, 19_000n - MAX_ACCRUAL_DT_SLOTS);
 });
 
-test("close to the present, it asks for the present and stops short", () => {
-  // Within one accrual step, settle exactly to now rather than overshooting
-  // past it — overshooting is the same bug in miniature.
+test("it never asks below current_slot, whatever it is handed", () => {
+  const currentSlot = 5_000_000n;
+  for (const slotLast of [1n, 4_999_999n, 5_000_000n]) {
+    for (const wall of [0n, 4_000_000n, 5_000_000n, 9_000_000n]) {
+      assert.ok(
+        settleTarget(slotLast, currentSlot, wall) >= currentSlot,
+        `settleTarget(${slotLast}, ${currentSlot}, ${wall}) went below current_slot`,
+      );
+    }
+  }
+});
+
+test("a lagging RPC cannot rewind settlement", () => {
+  // The old version returned the wall clock here, which is below both the
+  // asset and its market clock — a guaranteed rejection, and the test that
+  // covered it asserted the rewind rather than preventing it.
+  const slotLast = 5_000_000n;
+  assert.equal(settleTarget(slotLast, slotLast, 4_999_000n), slotLast);
+});
+
+test("close to the present it settles exactly to now, not past it", () => {
   const slotLast = 1_000_000n;
   const wall = slotLast + 3n;
-  assert.equal(settleTarget(slotLast, wall), wall);
+  assert.equal(settleTarget(slotLast, slotLast, wall), wall);
 });
 
 test("already current asks for nothing more", () => {
   const slot = 5_000_000n;
-  assert.equal(settleTarget(slot, slot), slot);
+  assert.equal(settleTarget(slot, slot, slot), slot);
 });
 
-test("a wall clock behind the asset cannot drag it backwards", () => {
-  // An RPC on a lagging node must not be able to rewind settlement.
-  const slotLast = 5_000_000n;
-  assert.equal(settleTarget(slotLast, 4_999_000n), 4_999_000n);
-});
-
-test("catching up two million slots takes the number of cranks we budgeted", () => {
-  const gap = 2_029_166n;
-  const cranks = (gap + MAX_ACCRUAL_DT_SLOTS - 1n) / MAX_ACCRUAL_DT_SLOTS;
-  assert.equal(cranks, 202_917n);
-  // Sixteen to a transaction, which is what fits in 1,232 bytes.
-  assert.equal((cranks + 15n) / 16n, 12_683n);
+test("a pass closes more gap than the oracle push opens", () => {
+  // Why the keeper can now dig a market out rather than losing ground. The
+  // budget is 64 cranks a pass at ten slots each; a pass is two minutes, in
+  // which devnet advances roughly 300 slots.
+  const perPass = 64n * MAX_ACCRUAL_DT_SLOTS;
+  assert.equal(perPass, 640n);
+  assert.ok(perPass > 300n, "a pass that closes less than it drifts never recovers");
 });
