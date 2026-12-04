@@ -168,7 +168,10 @@ export default function MarketsPage() {
             </p>
           )}
         </div>
-        <Link href="/app/hedge" className="btn btn-ghost" style={{ marginLeft: "auto" }}>
+        <Link href="/proof" className="btn btn-ghost" style={{ marginLeft: "auto" }}>
+          Resolutions
+        </Link>
+        <Link href="/app/hedge" className="btn btn-ghost">
           Protect a payment
         </Link>
         <input

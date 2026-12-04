@@ -34,7 +34,19 @@ import { BottomPanel } from "./BottomPanel";
  */
 const MARKET_COUNT = MARKETS.length;
 
-export function TradeView() {
+/** The few fields the terminal needs to point at a threshold market's proof. */
+export interface LinkedThresholdMarket {
+  id: string;
+  indexMarket: string;
+  question: string;
+  resolvesAt: string;
+}
+
+export function TradeView({
+  thresholdMarkets = [],
+}: {
+  thresholdMarkets?: LinkedThresholdMarket[];
+}) {
   const params = useSearchParams();
   const { market: stateMarket, setMarket } = useDemo();
   const { trades } = useChainPortfolio();
@@ -146,6 +158,40 @@ export function TradeView() {
         <MarketSelect market={m} />
         <MarketStats market={m} />
       </div>
+
+      {/* A threshold market settling on this index says so here, and links to
+          the page where its outcome can be checked rather than believed. The
+          wording stays careful: this terminal trades a leveraged position on
+          the index, and the threshold market is a separate question decided
+          from the same measurements. */}
+      {thresholdMarkets
+        .filter((t) => t.indexMarket === `USD/${m.c}`)
+        .map((t) => (
+          <p
+            key={t.id}
+            style={{
+              margin: 0,
+              padding: "0 16px 10px",
+              fontSize: 13,
+              color: "var(--ink3)",
+              maxWidth: "80ch",
+            }}
+          >
+            <span aria-hidden>↳</span> {t.question}{" "}
+            <Link
+              href={`/proof/${t.id}`}
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                minHeight: 24,
+                color: "var(--ink2)",
+              }}
+            >
+              See how it is decided
+              <span className="sr-only"> — proof and measurements for this threshold market</span>
+            </Link>
+          </p>
+        ))}
 
       <div className="tbody">
         <section className="panel tchart">

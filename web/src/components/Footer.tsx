@@ -78,6 +78,7 @@ export function Footer() {
             <h3>Parallel</h3>
             <Link href="/docs/about">About</Link>
             <Link href="/open-index">Open index</Link>
+            <Link href="/proof">Resolutions</Link>
             <Link href="/vaults">Liquidity vaults</Link>
             <Link href="/docs/risks">Risk disclosure</Link>
             <Link href="/status">System status</Link>
