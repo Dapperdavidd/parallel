@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Parallel — perpetual futures on emerging-market currencies, on Solana devnet via Percolator. Phase 1: feasibility scripts only.",
+  "description": "Parallel \u2014 perpetual futures on emerging-market currencies, on Solana devnet via Percolator. Phase 1: feasibility scripts only.",
   "engines": {
     "node": ">=20"
   },
@@ -44,6 +44,7 @@
     "lock:repro": "node --env-file-if-exists=.env ./node_modules/.bin/tsx src/tools/lock-repro.ts",
     "crank:recover": "node --env-file-if-exists=.env ./node_modules/.bin/tsx src/tools/crank-recover.ts",
     "market:replace": "node --env-file-if-exists=.env ./node_modules/.bin/tsx src/tools/market-replace.ts",
+    "market:unhold": "node --env-file-if-exists=.env ./node_modules/.bin/tsx src/tools/market-unhold.ts",
     "threshold:resolve": "node --env-file-if-exists=.env ./node_modules/.bin/tsx src/tools/resolve-threshold.ts"
   },
   "dependencies": {
