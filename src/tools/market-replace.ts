@@ -86,6 +86,24 @@ const TEST_SIZE_Q = 100_000_000n;
 const args = process.argv.slice(2);
 const dryRun = args.includes("--dry-run");
 const promote = args.includes("--promote");
+/**
+ * Leave the acceptance test's position open instead of unwinding it.
+ *
+ * A market with no exposure is never cranked — `crankMarket` returns early on
+ * zero open interest and the engine answers 0x17 anyway — so its `slot_last`
+ * freezes while the wall clock runs on. The gap stays zero, every probe reads
+ * healthy, and then the first real trade pulls `current_slot` to the present
+ * and arms the loss-stale gate with a gap the size of however long the market
+ * sat idle. That is what happened to the replacement built on 3 December and
+ * traded fifteen hours later: gap 225,898. See DECISIONS.md §7.41.
+ *
+ * Holding a position keeps the asset exposed, so the keeper cranks it every
+ * pass and `slot_last` tracks the wall clock. It is a crutch, not a fix — the
+ * fix is to settle flat assets forward, which needs an engine path we have not
+ * built yet — but it is the difference between a market that works when
+ * somebody finally trades it and one that does not.
+ */
+const hold = args.includes("--hold");
 const wanted = args.find((a) => a.startsWith("--market="))?.slice("--market=".length);
 if (!wanted) throw new Error("pass --market=USD/NGN");
 
@@ -101,6 +119,14 @@ interface Built {
   initialPriceE6: string;
   liquidityVault: NonNullable<RegistryEntry["liquidityVault"]>;
   test: { secondPosition: boolean; gap: string; lossStale: boolean; signatures: string[] };
+  /**
+   * The test position was left open, and by whom.
+   *
+   * Recorded because a held position is load-bearing: close it and the market
+   * starts accruing latent staleness again. The portfolios are owned by the
+   * oracle authority, so it can unwind them later without these keypairs.
+   */
+  held?: { portfolios: string[]; sizeQ: string };
 }
 
 const conn = getConnection();
@@ -456,12 +482,24 @@ const s1 = await snap(market);
 check("still settled to its own clock", s1.gap === 0n, `gap ${s1.gap}`);
 check("not loss-stale", !s1.lossStale);
 
-// Unwind, so the market is left flat rather than carrying a test position.
-const unwindError = await tradeOn("unwind the test", -TEST_SIZE_Q * 2n);
-check("the test position closes", unwindError === null, unwindError ?? "");
-
-const s2 = await snap(market);
-check("flat and healthy after unwinding", s2.gap === 0n && !s2.lossStale, `gap ${s2.gap}`);
+/**
+ * Unwind, unless asked to hold.
+ *
+ * Unwinding proves closes work and leaves the market tidy, which is what you
+ * want when the market will be traded straight away. Holding keeps the asset
+ * exposed so the keeper settles it every pass — see the `--hold` comment. The
+ * close path is proven either way: the market being replaced could always
+ * close, and the live journey exercises it against the promoted market.
+ */
+let s2 = s1;
+if (hold) {
+  console.log(`  ${AMBER}--hold: leaving the test position open so the keeper settles it${OFF}`);
+} else {
+  const unwindError = await tradeOn("unwind the test", -TEST_SIZE_Q * 2n);
+  check("the test position closes", unwindError === null, unwindError ?? "");
+  s2 = await snap(market);
+  check("flat and healthy after unwinding", s2.gap === 0n && !s2.lossStale, `gap ${s2.gap}`);
+}
 
 /* ------------------------------------------------------------------ record -- */
 
@@ -487,6 +525,9 @@ const built: Built = {
     lossStale: s2.lossStale,
     signatures,
   },
+  ...(hold
+    ? { held: { portfolios: testPfs.map((p) => p.toBase58()), sizeQ: (TEST_SIZE_Q * 2n).toString() } }
+    : {}),
 };
 
 mkdirSync("out", { recursive: true });
