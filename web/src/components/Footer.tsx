@@ -132,7 +132,10 @@ export function Footer() {
         }}
       >
         <span>© 2026 Parallel</span>
-        <span style={{ display: "flex", gap: 20, flexWrap: "wrap" }}>
+        {/* `fbar` gives these a 24px hit box. At 14px the line box is 18px,
+            which is under WCAG 2.2 AA 2.5.8 — and these are the legal and risk
+            links, the ones somebody taps deliberately on a phone. */}
+        <span className="fbar" style={{ display: "flex", gap: 20, flexWrap: "wrap" }}>
           <Link href="/docs/risks">Risk</Link>
           <Link href="/legal/terms">Terms</Link>
           <Link href="/legal/privacy">Privacy</Link>
