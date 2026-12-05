@@ -872,6 +872,105 @@ export async function schemaReport(): Promise<SchemaReport> {
   return { missing: results.filter((table): table is string => table !== null), checked: true };
 }
 
+/* ------------------------------------------------------- what has run -- */
+
+/**
+ * What this deployment has actually done, counted from its own records.
+ *
+ * Audit item 34 asks for a surface showing traction. The honest version of
+ * that for a devnet demonstration is not growth metrics — there are no users
+ * to grow — but **evidence the system ran**: measurements taken, prices
+ * written to a chain somebody else can read, positions opened, questions
+ * settled. Every figure here is a `count` over a table this app writes, not a
+ * number anybody typed.
+ *
+ * Each count is independently `null` on failure rather than `0`. A zero is a
+ * claim that nothing happened; a failed count is us not knowing, and the two
+ * must not look the same on a page whose whole purpose is to be checkable.
+ * (The same rule as `indicativeOnly` in `lib/server/venues.ts`.)
+ */
+export interface ActivityReport {
+  /** Index measurements stored, ever. */
+  measurements: number | null;
+  /** Of those, how many reached Solana as a price push. */
+  onChainPushes: number | null;
+  /** Positions filed after a confirmed signature. */
+  trades: number | null;
+  /** Protect (hedge) records filed after a confirmed signature. */
+  hedges: number | null;
+  /** Threshold questions settled and published. */
+  resolutions: number | null;
+  /** Wallets the faucet has funded. */
+  walletsFunded: number | null;
+  /** The oldest measurement we still hold, so the counts have a span. */
+  firstMeasurementAt: string | null;
+  /** False when there is no database configured, so nothing was counted. */
+  counted: boolean;
+}
+
+export async function activityReport(): Promise<ActivityReport> {
+  const empty: ActivityReport = {
+    measurements: null, onChainPushes: null, trades: null, hedges: null,
+    resolutions: null, walletsFunded: null, firstMeasurementAt: null, counted: false,
+  };
+  const client = db();
+  if (!client) return empty;
+
+  /** An exact count, or null when the query fails for any reason. */
+  const countOf = async (table: string): Promise<number | null> => {
+    try {
+      const { count, error } = await client.from(table).select("*", { count: "exact", head: true });
+      return error ? null : (count ?? null);
+    } catch {
+      return null;
+    }
+  };
+
+  /** Measurements that reached Solana. `pushed_tx` is null for the rest. */
+  const countPushed = async (): Promise<number | null> => {
+    try {
+      const { count, error } = await client
+        .from("index_ticks")
+        .select("*", { count: "exact", head: true })
+        .not("pushed_tx", "is", null);
+      return error ? null : (count ?? null);
+    } catch {
+      return null;
+    }
+  };
+
+  const firstAt = async (): Promise<string | null> => {
+    try {
+      const { data, error } = await client
+        .from("index_ticks")
+        .select("ts")
+        .order("ts", { ascending: true })
+        .limit(1);
+      if (error || !data?.[0]) return null;
+      const ts = (data[0] as { ts?: unknown }).ts;
+      return typeof ts === "string" ? ts : null;
+    } catch {
+      return null;
+    }
+  };
+
+  const [measurements, onChainPushes, trades, hedges, resolutions, walletsFunded, first] =
+    await Promise.all([
+      countOf("index_ticks"),
+      countPushed(),
+      countOf("trades"),
+      countOf("hedges"),
+      countOf("threshold_resolutions"),
+      countOf("faucet_claims"),
+      firstAt(),
+    ]);
+
+  return {
+    measurements, onChainPushes, trades, hedges, resolutions, walletsFunded,
+    firstMeasurementAt: first, counted: true,
+  };
+}
+
 /* ------------------------------------------------- threshold markets -- */
 
 /**

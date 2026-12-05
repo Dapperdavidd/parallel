@@ -3,6 +3,7 @@ import Link from "next/link";
 import { SiteTop } from "@/components/SiteTop";
 import { Footer } from "@/components/Footer";
 import { PausedMarketsNote, StatusBoard } from "@/components/StatusBoard";
+import { WhatHasRun } from "@/components/WhatHasRun";
 
 export const metadata: Metadata = {
   title: "System status — Parallel",
@@ -43,6 +44,16 @@ export default function StatusPage() {
         </p>
 
         <StatusBoard />
+
+        {/* Audit item 34. Above the objectives on purpose: what a reader
+            wants to know first is whether anything has actually happened, and
+            an objective is a promise while these are records. */}
+        <section style={{ marginTop: 54 }}>
+          <h2 style={{ fontSize: 22, letterSpacing: "-.02em", marginBottom: 14 }}>
+            What has actually run
+          </h2>
+          <WhatHasRun />
+        </section>
 
         <section style={{ marginTop: 54 }}>
           <h2 style={{ fontSize: 22, letterSpacing: "-.02em" }}>What we are aiming at</h2>
