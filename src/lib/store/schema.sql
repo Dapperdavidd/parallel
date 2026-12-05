@@ -225,3 +225,18 @@ drop trigger if exists threshold_resolutions_final on threshold_resolutions;
 create trigger threshold_resolutions_final
   before update on threshold_resolutions
   for each row execute function threshold_resolutions_are_final();
+
+-- Server-owned, like faucet_claims: the resolver writes, nothing else does.
+--
+-- This table was the one table in the file that said nothing about its own
+-- boundary, so it inherited whatever the project's default privileges happened
+-- to be — the exact thing the comment above the grants says not to rely on.
+-- With default Data API grants off, the service role's insert fails with
+-- "permission denied"; with them on and RLS not enabled, the public anon key
+-- reaches the table holding published outcomes. Neither is acceptable for the
+-- record the proof pages rest on, so both are stated.
+--
+-- No read policy for anon: the proof pages are server-rendered through the
+-- service role, so nothing client-side needs to read this directly.
+alter table threshold_resolutions enable row level security;
+grant all privileges on threshold_resolutions to service_role;
