@@ -76,6 +76,25 @@ export interface LiveMarket {
    * one this half of the app can classify. See `lib/server/venues.ts`.
    */
   indicativeOnly: boolean | null;
+  /**
+   * The engine is actively settling this market, because it carries exposure.
+   *
+   * Percolator advances an asset's settlement clock only while it holds a
+   * position. A flat market accrues latent staleness, and its *first* trade
+   * opens a gap the size of it — which the engine then refuses to increase
+   * risk against until the keeper catches up. So "accepting positions" is true
+   * for one trade and may be false for the next, and that difference is worth
+   * telling somebody before they open the first one.
+   *
+   * Derived from open interest read off the chain, not a hardcoded list, so it
+   * stops claiming anything the moment a market actually carries a position.
+   * Null when the market account was unreadable.
+   *
+   * Open interest is floored to whole tUSDC upstream, so exposure under 1
+   * tUSDC reads as flat. That errs the safe way: it shows the caveat when it
+   * might not be needed, rather than hiding it when it is.
+   */
+  activelySettled: boolean | null;
   ts: string | null;
   /** Seconds since the index last produced a figure for this market. */
   ageSeconds: number | null;
@@ -223,6 +242,8 @@ export const GET = route(
         sourceCount: t?.sourcesUsed?.length ?? 0,
         sourcesTried: t?.breakdown?.length ?? t?.sourcesUsed?.length ?? 0,
         indicativeOnly: indicativeOnly(t?.sourcesUsed ?? []),
+        activelySettled:
+          mark === null ? null : mark.openInterestLongUsdc + mark.openInterestShortUsdc > 0,
         lastPrice: lastPrices[i]?.median ?? null,
         lastPriceAt: lastPrices[i]?.ts ?? null,
         lastPriceAgeSeconds: lastPrices[i]?.ts

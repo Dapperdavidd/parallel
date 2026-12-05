@@ -179,6 +179,28 @@ export function TradeView({
         </p>
       )}
 
+      {/* The engine settles an asset only while it carries exposure, so a flat
+          market has been quietly accruing staleness and the first trade opens a
+          gap the size of it. The board says "accepting positions", which is
+          true right now and may not be true for the trade after this one. Said
+          here because this is where somebody finds out the hard way. */}
+      {m.activelySettled === false && (
+        <p
+          style={{
+            margin: 0,
+            padding: "0 16px 10px",
+            fontSize: 13,
+            color: "var(--ink3)",
+            maxWidth: "80ch",
+          }}
+        >
+          <span aria-hidden>↳</span> Nobody holds a position on this market yet, so the engine
+          has not been settling it. Your first trade will go through and may open a settlement
+          gap, and a further trade that increases risk can be refused until the keeper clears
+          it — usually about a minute. Closing a position is never blocked.
+        </p>
+      )}
+
       {/* A threshold market settling on this index says so here, and links to
           the page where its outcome can be checked rather than believed. The
           wording stays careful: this terminal trades a leveraged position on

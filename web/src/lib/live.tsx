@@ -64,6 +64,8 @@ export interface LiveMarket {
    * book. Null when unknown. See `lib/server/venues.ts`.
    */
   indicativeOnly: boolean | null;
+  /** The engine is settling this market because it carries exposure. */
+  activelySettled: boolean | null;
   ts: string | null;
   /** Seconds since the index last produced a figure for this market. */
   ageSeconds: number | null;
@@ -267,6 +269,11 @@ export interface MarketView extends Market {
    * one with an order book in it, and said so on screen.
    */
   indicativeOnly: boolean | null;
+  /**
+   * False when the market is flat, so its first trade will open a settlement
+   * gap and its second may be refused until the keeper clears it.
+   */
+  activelySettled: boolean | null;
   /** Measured change over the last day, or null when there is not a day yet. */
   change24hPct: number | null;
   /** The engine's own price, in the quote scale. Null when unreadable. */
@@ -309,6 +316,7 @@ function unknownMarket(code: string): MarketView {
     sourceCount: 0,
     sourcesTried: 0,
     indicativeOnly: null,
+    activelySettled: null,
     change24hPct: null,
     mark: null,
     basisBps: null,
@@ -340,6 +348,7 @@ function overlay(base: Market, l: LiveMarket | undefined, loaded = true): Market
       sourceCount: 0,
       sourcesTried: 0,
       indicativeOnly: null,
+      activelySettled: null,
       change24hPct: null,
       mark: null,
       basisBps: null,
@@ -380,6 +389,7 @@ function overlay(base: Market, l: LiveMarket | undefined, loaded = true): Market
     sourceCount: l.sourceCount ?? l.sources.length,
     sourcesTried: l.sourcesTried ?? l.sources.length,
     indicativeOnly: l.indicativeOnly ?? null,
+    activelySettled: l.activelySettled ?? null,
     change24hPct: l.change24hPct,
     mark: l.mark,
     basisBps: l.basisBps,
