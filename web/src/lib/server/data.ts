@@ -809,6 +809,19 @@ export async function lastPricedTick(marketId: string): Promise<LastPrice | null
  * Reported rather than fatal: a missing `faucet_claims` stops onboarding but
  * does not stop a funded wallet trading, and taking the whole deployment to
  * 503 would say something untrue. See the `required` flag in the ready route.
+ *
+ * Then it happened again, which is why this list is now derived from a rule
+ * rather than from memory. `threshold_resolutions` was added to `schema.sql`
+ * with the threshold markets and never added here, so readiness reported
+ * "every table present" right up to the moment publishing a resolution failed
+ * with "Could not find the table 'public.threshold_resolutions'" — the same
+ * silent-until-used failure, on the one path a judge was going to follow.
+ *
+ * **The rule: every table this app queries belongs here.** `users` and
+ * `sources` are declared in `schema.sql` but never read by any code path
+ * (`grep "from(\"<table>\")"` finds nothing), so their absence breaks nothing
+ * and listing them would make the probe warn about something harmless. If
+ * either is ever queried, add it in the same commit.
  */
 export const REQUIRED_TABLES = [
   "markets",
@@ -817,6 +830,7 @@ export const REQUIRED_TABLES = [
   "trades",
   "hedges",
   "faucet_claims",
+  "threshold_resolutions",
 ] as const;
 
 export interface SchemaReport {
