@@ -120,6 +120,8 @@ USDC, with per-market notional and open-interest caps. Addresses are in
 | Minimum usable measurements | 5 |
 | Minimum on-chain pushes in the window | 1 |
 | Dispute window | 1 hour after publication |
+| Outcome | **NO** — median of 12 measurements 1449.08 NGN/USD, at or below the threshold |
+| Published | 2026-12-05 19:27 UTC, 3 of the 12 measurements on chain |
 
 The question, the threshold, the deciding moment **and the conditions under
 which it voids** are fixed in `threshold-markets.json`, in the repository,
