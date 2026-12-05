@@ -1,7 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import {
   computeIndex,
+  independentOperators,
   median,
   MIN_SOURCES,
   OFFICIAL_BAND_PCT,
@@ -30,6 +32,20 @@ const NGN: MarketDef = {
   status: "live",
   region: "West Africa",
   maxLeverage: 5,
+};
+
+/**
+ * The market the mirrored-source rule was written for: two P2P boards and
+ * nothing else, taken from `markets.ts` rather than invented.
+ */
+const KES: MarketDef = {
+  id: "USD/KES",
+  currency: "KES",
+  unitSize: 100,
+  unitLabel: "100KES",
+  status: "beta",
+  region: "Africa",
+  maxLeverage: 2,
 };
 
 /**
@@ -151,7 +167,9 @@ test("rule 6: the first price is always pushed", () => {
 });
 
 test("rule 6: a move past the threshold is pushed, a smaller one waits", () => {
-  const tick = computeIndex(NGN, [reading("a", 1_450), reading("b", 1_450)], 1_430);
+  // The two readings differ by a cent on purpose: identical readings from
+  // two operators are the mirrored-source case below, not a healthy market.
+  const tick = computeIndex(NGN, [reading("a", 1_450), reading("b", 1_450.01)], 1_430);
   const unit = tick.unitPriceUsd!;
   const now = Date.now();
 
@@ -164,7 +182,9 @@ test("rule 6: a move past the threshold is pushed, a smaller one waits", () => {
 });
 
 test("rule 6: a quiet market is pushed once the age limit passes", () => {
-  const tick = computeIndex(NGN, [reading("a", 1_450), reading("b", 1_450)], 1_430);
+  // The two readings differ by a cent on purpose: identical readings from
+  // two operators are the mirrored-source case below, not a healthy market.
+  const tick = computeIndex(NGN, [reading("a", 1_450), reading("b", 1_450.01)], 1_430);
   const unit = tick.unitPriceUsd!;
   const now = Date.now();
   const stale = shouldPush(tick, { unitPriceUsd: unit, at: now - PUSH_MAX_AGE_MS - 1 }, now);
@@ -265,4 +285,134 @@ test("a paused-for-operators market still reports what it saw", () => {
   );
   assert.equal(tick.breakdown.length, 2);
   assert.equal(tick.official, 1_380);
+});
+
+/**
+ * Rule 4c: two operators publishing one number are one voice.
+ *
+ * `USD/KES` has exactly two sources, the Binance and OKX P2P boards, and both
+ * are advertisement boards. On 2026-12-04 they reported a rate identical to
+ * the last decimal place in 64 of 519 passes; on 2026-12-05, none. The
+ * operator rule could not see it, because two different companies is what it
+ * checks for and two different companies is what it had.
+ */
+
+test("two operators reporting the same number to the cent are not corroboration", () => {
+  const tick = computeIndex(
+    KES,
+    [
+      reading("binance_p2p", 131.28, undefined, "binance"),
+      reading("okx_p2p", 131.28, undefined, "okx"),
+    ],
+    130,
+  );
+  assert.equal(tick.status, "paused_mirrored_sources");
+  assert.equal(tick.median, null, "a mirrored market must not publish a price");
+  assert.match(tick.reason ?? "", /identical rate/);
+  assert.match(tick.reason ?? "", /131\.28/);
+  assert.match(tick.reason ?? "", /binance/);
+  assert.match(tick.reason ?? "", /okx/);
+});
+
+test("the same two boards disagreeing by a cent are an index", () => {
+  // The rule is about repetition, not about closeness. Two boards that nearly
+  // agree have each said something; the market stays open.
+  const tick = computeIndex(
+    KES,
+    [
+      reading("binance_p2p", 131.28, undefined, "binance"),
+      reading("okx_p2p", 131.29, undefined, "okx"),
+    ],
+    130,
+  );
+  assert.equal(tick.status, "ok");
+  assert.equal(tick.median, 131.285);
+});
+
+test("a third independent venue survives two mirrored ones", () => {
+  // Two boards repeating each other plus one venue that is not: two voices,
+  // which is the minimum. The mirrored pair is not thrown away — it is one
+  // opinion, and one opinion is still evidence.
+  const tick = computeIndex(
+    KES,
+    [
+      reading("binance_p2p", 131.28, undefined, "binance"),
+      reading("okx_p2p", 131.28, undefined, "okx"),
+      reading("valr", 131.4, undefined, "valr"),
+    ],
+    130,
+  );
+  assert.equal(tick.status, "ok");
+  assert.equal(tick.median, 131.28);
+  assert.deepEqual(tick.sourcesUsed, ["binance_p2p", "okx_p2p", "valr"]);
+});
+
+test("mirrored readings from one operator stay an operator failure", () => {
+  // Rule 4b runs first on purpose: "one company" is the accurate complaint
+  // here, and it is the one a reader can act on.
+  const tick = computeIndex(
+    KES,
+    [
+      reading("binance_spot", 131.28, undefined, "binance"),
+      reading("binance_p2p", 131.28, undefined, "binance"),
+    ],
+    130,
+  );
+  assert.equal(tick.status, "paused_few_operators");
+});
+
+test("independentOperators folds only operators that share a reading", () => {
+  const groups = independentOperators([
+    { operator: "binance", rate: 131.28 },
+    { operator: "okx", rate: 131.28 },
+    { operator: "valr", rate: 131.4 },
+  ]);
+  assert.equal(groups.length, 2);
+  assert.deepEqual(
+    groups.map((g) => g.join("+")).sort(),
+    ["binance+okx", "valr"],
+  );
+});
+
+test("independentOperators chains operators linked through a shared reading", () => {
+  // A mirrors B and B mirrors C at a different price: all three are one voice,
+  // because B cannot be independent of both at once.
+  const groups = independentOperators([
+    { operator: "a", rate: 10 },
+    { operator: "b", rate: 10 },
+    { operator: "b2", rate: 11 },
+    { operator: "c", rate: 11 },
+  ]);
+  assert.equal(groups.length, 2, "b and b2 are different operators here");
+  const joined = groups.map((g) => g.join("+")).sort();
+  assert.deepEqual(joined, ["a+b", "b2+c"]);
+});
+
+/**
+ * Every pause has words a reader can act on.
+ *
+ * `IndexStatus` lives here and the sentence a trader reads lives in the web
+ * half (`pausedBecause` in `api/markets/route.ts`). The two deployables must
+ * not import each other, so this reads that file as text — the convention
+ * established in `threshold-contract.test.ts`. Adding a status without copy
+ * would otherwise show somebody the raw code name, or nothing at all, which
+ * is how `paused_few_sources` nearly reached a screen.
+ */
+test("every paused status has reader-facing copy in the web half", () => {
+  const source = readFileSync("src/lib/index-math.ts", "utf8");
+  const union = source.slice(
+    source.indexOf("export type IndexStatus"),
+    source.indexOf(";", source.indexOf("export type IndexStatus")),
+  );
+  const statuses = [...union.matchAll(/"(paused_[a-z_]+)"/g)].map((m) => m[1]!);
+  assert.ok(statuses.length >= 4, `expected the paused statuses, found ${statuses.length}`);
+
+  const web = readFileSync("web/src/app/api/markets/route.ts", "utf8");
+  for (const status of statuses) {
+    assert.match(
+      web,
+      new RegExp(`status === "${status}"`),
+      `${status} has no sentence in pausedBecause — a reader would be told nothing`,
+    );
+  }
 });

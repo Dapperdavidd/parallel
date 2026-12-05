@@ -46,6 +46,26 @@ export default function PricesPage() {
           already have.
         </li>
         <li>
+          <b>Two different companies minimum.</b> Two feeds from one company are one
+          opinion with two addresses, so they do not count as agreement. A market whose
+          surviving sources all belong to the same operator pauses.
+        </li>
+        <li>
+          <b>And they have to say different things.</b> When venues run by different
+          companies report a price identical to the last decimal place, neither is
+          confirming the other — one is most likely repeating the other, or both are
+          reading the same upstream. Those readings are treated as a single opinion, and
+          if that leaves the market with one, it pauses.
+          <br />
+          <span style={{ color: "var(--ink3)" }}>
+            Two venues can also land on the same number by chance, and this rule cannot
+            tell the difference, so it sometimes pauses a market that was fine. Measured
+            over 9,107 published passes across all thirteen markets, it would have paused
+            0.9% of them — under 1 in 100, concentrated in USD/EGP, USD/PKR and USD/GHS.
+            We would rather decline to quote than call a repeated number agreement.
+          </span>
+        </li>
+        <li>
           <b>We sanity-check against the official rate.</b> If our price drifts more than
           15% from the official rate, the market pauses and we look at it.
         </li>

@@ -34,6 +34,7 @@ export type IndexStatus =
   | "ok"
   | "paused_few_sources"
   | "paused_few_operators"
+  | "paused_mirrored_sources"
   | "paused_official_band";
 
 export interface DroppedSource {
@@ -71,6 +72,66 @@ export function median(values: number[]): number {
 
 export function pctDiff(value: number, reference: number): number {
   return ((value - reference) / reference) * 100;
+}
+
+/**
+ * Operators that are actually telling us different things.
+ *
+ * `MIN_OPERATORS` counts companies, which stops two feeds of one company
+ * passing as agreement. It cannot see the other way round: two genuinely
+ * different companies publishing the *same number*. `USD/KES` does exactly
+ * that — its only two sources are the Binance and OKX P2P boards, and on
+ * 2026-12-04 they reported a rate identical to the last decimal place in 64
+ * of 519 passes (12.3%), then none at all the following day. Two boards
+ * agreeing to the cent are not confirming each other; one is repeating the
+ * other, or both are reading the same upstream.
+ *
+ * So operators linked by an identical reading are folded together, and the
+ * rule is applied to what is left. Equality is exact and there is no
+ * tolerance to tune: a threshold picked today would be fitted to whichever
+ * day it was measured on, and this way the rule has no parameter to get
+ * wrong.
+ *
+ * It errs towards silence. Two boards can land on the same number by
+ * coincidence — P2P advertisements sit on a coarse price grid, and the
+ * readings are two decimal places — and nothing in the data distinguishes
+ * coincidence from copying. A market that pauses on a coincidence has
+ * declined to quote a price it could not corroborate, which is the promise
+ * the pause copy already makes. A market that quotes a mirrored price has
+ * broken it.
+ *
+ * Returns one group per independent voice, each listing its operators.
+ */
+export function independentOperators(
+  kept: readonly { operator: string; rate: number }[],
+): string[][] {
+  // Union-find over operator names, linked by sharing an exact rate.
+  const parent = new Map<string, string>();
+  const find = (x: string): string => {
+    let r = x;
+    while (parent.get(r) !== r) r = parent.get(r)!;
+    return r;
+  };
+  for (const r of kept) if (!parent.has(r.operator)) parent.set(r.operator, r.operator);
+  const byRate = new Map<number, string>();
+  for (const r of kept) {
+    const seen = byRate.get(r.rate);
+    if (seen === undefined) {
+      byRate.set(r.rate, r.operator);
+      continue;
+    }
+    const a = find(seen);
+    const b = find(r.operator);
+    if (a !== b) parent.set(b, a);
+  }
+  const groups = new Map<string, string[]>();
+  for (const name of parent.keys()) {
+    const root = find(name);
+    const group = groups.get(root);
+    if (group) group.push(name);
+    else groups.set(root, [name]);
+  }
+  return [...groups.values()].map((g) => [...g].sort());
 }
 
 /**
@@ -149,6 +210,26 @@ export function computeIndex(
       reason:
         `${kept.length} source(s) but only ${operators.size} operator(s) ` +
         `(${[...operators].join(", ")}), need ${MIN_OPERATORS}`,
+    };
+  }
+
+  /**
+   * Rule 4c: the surviving operators must not be repeating one another.
+   *
+   * Applied after 4b so the message is about the right thing: 4b is "one
+   * company", this is "two companies, one number". See `independentOperators`.
+   */
+  const voices = independentOperators(kept);
+  if (voices.length < MIN_OPERATORS) {
+    const shared = [...new Set(kept.map((r) => r.rate))];
+    return {
+      ...base,
+      dropped,
+      status: "paused_mirrored_sources",
+      reason:
+        `${operators.size} operators (${[...operators].join(", ")}) reported an ` +
+        `identical rate (${shared.join(", ")}), so they corroborate nothing; ` +
+        `need ${MIN_OPERATORS} independent`,
     };
   }
 

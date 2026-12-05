@@ -228,14 +228,27 @@ before 1 December; what the window added to them is listed above.
 - **Some prices are advertisements, not executable books.** Measured rather
   than assumed: `npm run sources:independence` reports answer rates, bias,
   pairwise distance and identical-reading rates from stored history. The index
-  now refuses to publish a median spanning fewer than two *operators* — USD/BRL
-  had been clearing the two-source minimum with two Binance feeds — and any
-  market whose surviving median is all P2P boards says so on the board and on
-  the trade screen. Two findings stand open: USD/TRY's P2P feed sits ~490bp off
-  two order books that agree to 1bp (the outlier rule drops it), and USD/KES's
-  two boards, run by different companies, report an identical price about 16% of
-  the time, which the operator rule cannot see.
-- **Depth and executability are not measured at all.** Whether an advertised
-  P2P price would actually fill needs order books these venues do not publish.
+  now refuses to publish a median spanning fewer than two *operators* —
+  USD/BRL had been clearing the two-source minimum with two Binance feeds —
+  and any market whose surviving median is all P2P boards says so on the board
+  and on the trade screen. The operator rule could not see the other direction
+  — two *different* companies reporting the same number, which is repetition
+  rather than agreement — so readings identical to the last decimal place are
+  now folded into a single opinion, and a market left with one opinion pauses.
+  Equality is exact, so the rule has no tolerance to tune. It cannot tell
+  copying from coincidence: measured over 9,107 published passes it would have
+  paused 0.9% of them, concentrated in USD/EGP, USD/PKR and USD/GHS. Declining
+  to quote is the safe direction of that error. One finding stands open:
+  USD/TRY's P2P board runs a persistent +408bp premium to two order books that
+  agree within a few basis points (median over 300 passes; the 3% outlier rule
+  drops it above that, and below it the board is always the outer value, so it
+  costs the median a few bp). Whether that premium is friction or signal is a
+  judgement about which venue is the truth, not a defect to patch.
+- **Depth and executability are not measured at all.** Confirmed in the
+  adapters rather than assumed: the Binance P2P endpoint returns one aggregate
+  price and no quantities, and OKX returns an advertisement list carrying price
+  only. The ad-search endpoints would yield an *advertised* quantity, which is
+  not an executable one — nobody can verify it without trading against it — so
+  publishing it as depth would undo the disclosure it sits next to.
 - **Resolution is run by us.** The trail is independently checkable; the
   decision to publish it is not.

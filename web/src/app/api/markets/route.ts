@@ -163,6 +163,17 @@ function pausedBecause(status: string, reason: string | null): string | null {
       "cannot corroborate."
     );
   }
+  if (status === "paused_mirrored_sources") {
+    // Distinct from "same operator": these are different companies. They are
+    // simply reporting the same number to the last decimal place, which means
+    // neither is confirming the other.
+    return (
+      "The venues we can reach for this market are reporting exactly the same price, " +
+      "down to the last decimal place. Different companies arriving at an identical " +
+      "figure are not confirming each other, so we will not treat it as agreement. " +
+      "Trading reopens by itself when they move apart."
+    );
+  }
   if (status === "paused_official_band") {
     return (
       "The street price has moved far enough from the published official rate that we " +
