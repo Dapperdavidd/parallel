@@ -11,7 +11,7 @@ claim. See [What is not new](#what-is-not-new) for what predates the window and
 |---|---|
 | Pre-hackathon commit | **`8225a10`** — *Include market registry in web deployment traces*, 30 November 2026 20:37 |
 | Window | 1 December 2026 onward |
-| Commits in the window | 30, `61e4cfa` … `9d570b7` |
+| Commits in the window | 45, `61e4cfa` … `d76bbec` |
 | Reference point for the external audit | `2b7e32b`, 1 December 17:54 |
 
 Anything at or before `8225a10` predates the window. To see exactly what
@@ -162,14 +162,33 @@ a mailbox and a person, and a raw keypair stands in for them.
 
 | | |
 |---|---|
-| Service tests | 86 |
-| Web tests | 108 |
-| Interface, weight and accessibility checks | 60 |
+| Service tests | 103 |
+| Web tests | 138 |
+| Interface, weight and accessibility checks | 72 |
 | Replacement transactions | 7–8 per market, 13 markets |
 
 ```
 npm test && npm --prefix web test && npm run ui:check
 ```
+
+**Disclosure of what a price rests on.** The index refuses to publish a median
+spanning fewer than two *operators* — USD/BRL had been clearing the two-source
+minimum with two Binance feeds — and `npm run sources:independence` measures
+answer rates, bias, pairwise distance and identical-reading rates from stored
+history rather than asserting independence. Any market whose surviving median
+is all P2P advertisement boards says so on the board and on the trade screen,
+derived per measurement because USD/BRL can publish from two boards while its
+configuration still looks mixed. A market the engine is not currently settling
+says that too, read from on-chain open interest.
+`0579319` `4ea1c97` `0c9bd9a`
+
+**Evidence the system ran.** `/status` carries counts from this deployment's own
+records — measurements taken, how many reached Solana, positions opened,
+payments protected, questions settled, wallets funded. Every figure is nullable
+and renders as a dash when it cannot be counted, because a zero is a claim that
+nothing happened. Readiness now checks every table the app queries, with a test
+that derives the list from the queries instead of trusting memory.
+`640a2aa` `90539a3` `d76bbec`
 
 ## What is not new
 
@@ -198,10 +217,23 @@ before 1 December; what the window added to them is listed above.
   position belongs to the oracle authority's own portfolios. It is real
   on-chain exposure rather than a display figure, and it is a workaround for
   the settlement behaviour above, not a feature.
-- **Email sign-in and wallet export are unverified end to end.** The chain path
-  is covered; the Privy one-time-code flow is not.
-- **Oracle source independence is asserted, not measured.** Several sources are
-  P2P advertisement boards rather than executable books, and two feeds from one
-  operator do not establish independent agreement.
+- **Email sign-in and wallet export are verified by hand, not by a test.** The
+  owner completed the Privy one-time-code flow, the embedded wallet, a signed
+  position and the key export on 5 December. The scripted journey still cannot
+  cover it — it uses a raw keypair, because no script can receive a one-time
+  code in an inbox — so this path has no regression coverage and a change to it
+  would not fail the build.
+- **Some prices are advertisements, not executable books.** Measured rather
+  than assumed: `npm run sources:independence` reports answer rates, bias,
+  pairwise distance and identical-reading rates from stored history. The index
+  now refuses to publish a median spanning fewer than two *operators* — USD/BRL
+  had been clearing the two-source minimum with two Binance feeds — and any
+  market whose surviving median is all P2P boards says so on the board and on
+  the trade screen. Two findings stand open: USD/TRY's P2P feed sits ~490bp off
+  two order books that agree to 1bp (the outlier rule drops it), and USD/KES's
+  two boards, run by different companies, report an identical price about 16% of
+  the time, which the operator rule cannot see.
+- **Depth and executability are not measured at all.** Whether an advertised
+  P2P price would actually fill needs order books these venues do not publish.
 - **Resolution is run by us.** The trail is independently checkable; the
   decision to publish it is not.
