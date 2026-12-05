@@ -197,7 +197,18 @@ export function TradeView({
               maxWidth: "80ch",
             }}
           >
+            {/* Audit item 30. The threshold page carries the full
+                disclosure, but somebody arriving from one of its side cards
+                lands *here* with a side preselected — so the fact that there
+                is no binary payout has to be on this screen too, not only on
+                the one they left. Nothing opens a position without passing
+                through this ticket. */}
             <span aria-hidden>↳</span> {t.question}{" "}
+            <b style={{ color: "var(--amb)", fontWeight: 500 }}>
+              This ticket opens a leveraged index position, not a yes/no bet: nothing pays out
+              on the answer, it will not close itself when the question is judged, and it can
+              be liquidated first.
+            </b>{" "}
             <Link
               href={`/proof/${t.id}`}
               style={{
