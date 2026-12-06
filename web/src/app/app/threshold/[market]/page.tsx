@@ -159,11 +159,36 @@ export default async function ThresholdPage({ params }: Props) {
         {def.question}
       </h1>
 
-      {/* The measurement, said as a measurement. */}
-      <div className="card" style={{ marginTop: 22, padding: "18px 20px" }}>
+      {resolution && (
+        <div className="card" style={{ marginTop: 16, padding: "16px 20px", maxWidth: "70ch" }}>
+          <b style={{ display: "block", fontSize: 15, marginBottom: 6 }}>
+            Answered: {resolution.outcome.toUpperCase()}
+          </b>
+          <p style={{ margin: 0, fontSize: 14, color: "var(--ink2)" }}>
+            {resolution.observedLocalPerUsd === null
+              ? "Voided — the deciding window did not produce enough usable measurements."
+              : `Observed ${rate(resolution.observedLocalPerUsd)} ${currency}/USD across the deciding window.`}{" "}
+            <Link href={`/proof/${def.id}`}>See every measurement behind it</Link>
+          </p>
+        </div>
+      )}
+
+      {/* The measurement, said as a measurement. Once a question is judged
+          this is history, not the answer, so it says so — the page used to
+          lead with "Distance +6.80" above a published NO, which reads as a
+          contradiction even though both are true of different moments. */}
+      {resolution && (
+        <p style={{ margin: "18px 0 0", fontSize: 13, color: "var(--ink3)" }}>
+          Where the rate is now, after the fact. It has no bearing on the answer above, which
+          was judged on the window ending {when(def.resolvesAt)}.
+        </p>
+      )}
+      <div className="card" style={{ marginTop: resolution ? 8 : 22, padding: "18px 20px" }}>
         <div style={{ display: "flex", gap: 36, flexWrap: "wrap" }}>
           <span style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-            <span style={{ fontSize: 13, color: "var(--ink3)" }}>Index now</span>
+            <span style={{ fontSize: 13, color: "var(--ink3)" }}>
+              {resolution ? "Index now (after the fact)" : "Index now"}
+            </span>
             <b className="mono" style={{ fontSize: 22, fontWeight: 500 }}>
               {observed === null ? "—" : `${rate(observed)} ${currency}/USD`}
             </b>
@@ -196,7 +221,7 @@ export default async function ThresholdPage({ params }: Props) {
               {distance === null ? "—" : `${distance > 0 ? "+" : ""}${rate(distance)}`}
             </b>
             <span style={{ fontSize: 12, color: "var(--ink3)" }}>
-              one measurement, not a probability
+              {resolution ? "not what the answer rests on" : "one measurement, not a probability"}
             </span>
           </span>
         </div>
@@ -226,19 +251,6 @@ export default async function ThresholdPage({ params }: Props) {
         </p>
       </div>
 
-      {resolution && (
-        <div className="card" style={{ marginTop: 16, padding: "16px 20px", maxWidth: "70ch" }}>
-          <b style={{ display: "block", fontSize: 15, marginBottom: 6 }}>
-            Answered: {resolution.outcome.toUpperCase()}
-          </b>
-          <p style={{ margin: 0, fontSize: 14, color: "var(--ink2)" }}>
-            {resolution.observedLocalPerUsd === null
-              ? "Voided — the deciding window did not produce enough usable measurements."
-              : `Observed ${rate(resolution.observedLocalPerUsd)} ${currency}/USD across the deciding window.`}{" "}
-            <Link href={`/proof/${def.id}`}>See every measurement behind it</Link>
-          </p>
-        </div>
-      )}
 
       {phase === "open" && (
         <>

@@ -51,6 +51,8 @@ export interface SourceDef {
   /** What one unit of the quoted price buys. See `Denomination`. */
   quotes: Denomination;
   url: string;
+  /** JSON body to POST, for the one venue with no GET form. See `FetchOpts`. */
+  post?: unknown;
   /** Raw JSON -> local currency per 1 USDT. */
   parse: (json: unknown) => number;
   note?: string;
@@ -217,6 +219,35 @@ const okxP2P = (market: string, fiat: string): SourceDef => ({
   },
 });
 
+/**
+ * Bybit P2P. {"result":{"items":[{"price":"12.47"},…]}}
+ *
+ * The third operator for markets whose only venues are advertisement boards.
+ * `USD/GHS` had Binance and OKX and nothing else, so either one failing
+ * paused it — 91.1% uptime over a thousand passes. Bybit is a different
+ * company, and on the probe that added it quoted 12.47 against Binance's
+ * 12.40 and OKX's 12.49.
+ *
+ * It is the only venue here with no GET form: the board is reachable only by
+ * posting the currency and side, which is why `SourceDef` has a `post`.
+ * `side: "1"` is the list of advertisements *selling* USDT — what a buyer
+ * pays, the same side taken from Binance and OKX — and the list arrives
+ * cheapest first.
+ */
+const bybitP2P = (market: string, fiat: string): SourceDef => ({
+  id: "bybit_p2p", label: "Bybit P2P", market, operator: "bybit", kind: "p2p", quotes: "USDT",
+  url: "https://api2.bybit.com/fiat/otc/item/online",
+  post: { tokenId: "USDT", currencyId: fiat, payment: [], side: "1", size: "10", page: "1" },
+  note: "best sell offer from the public P2P board",
+  parse: (j) => {
+    const items = arr(obj(obj(j, "bybit_p2p").result, "bybit_p2p.result").items, "bybit_p2p.items");
+    if (items.length === 0) throw new Error("empty P2P board");
+    return Math.min(
+      ...items.slice(0, 10).map((a) => num(obj(a, "bybit_p2p ad").price, "bybit_p2p.price")),
+    );
+  },
+});
+
 /* ------------------------------------------------------------------ *
  * Per-market source table
  *
@@ -257,7 +288,7 @@ export const SOURCES: readonly SourceDef[] = [
   coinsph("USD/PHP", "USDTPHP"), binanceP2P("USD/PHP", "PHP"),
 
   binanceP2P("USD/KES", "KES"), okxP2P("USD/KES", "KES"),
-  binanceP2P("USD/GHS", "GHS"), okxP2P("USD/GHS", "GHS"),
+  binanceP2P("USD/GHS", "GHS"), okxP2P("USD/GHS", "GHS"), bybitP2P("USD/GHS", "GHS"),
   binanceP2P("USD/EGP", "EGP"), okxP2P("USD/EGP", "EGP"),
   binanceP2P("USD/PKR", "PKR"), okxP2P("USD/PKR", "PKR"),
 ];
@@ -297,7 +328,7 @@ export async function readSource(s: SourceDef, opts?: FetchOpts): Promise<Source
   opts = { timeoutMs: SOURCE_TIMEOUT_MS, ...opts };
   const base = { id: s.id, label: s.label, operator: s.operator, kind: s.kind };
   try {
-    const rate = s.parse(await fetchJson(s.url, opts));
+    const rate = s.parse(await fetchJson(s.url, { ...opts, body: s.post }));
     if (!Number.isFinite(rate) || rate <= 0) throw new Error(`bad rate ${rate}`);
     return { ...base, ok: true, rate, ms: Date.now() - t0 };
   } catch (err) {

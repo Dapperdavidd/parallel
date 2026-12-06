@@ -12,6 +12,16 @@ export interface FetchOpts {
   retries?: number;
   /** Delay between retries, doubled each attempt. */
   backoffMs?: number;
+  /**
+   * JSON body to POST. Absent means GET, which is every other venue.
+   *
+   * Bybit's P2P board has no GET form — the advertisement list is only
+   * reachable by posting the currency and side — and it is the only third
+   * operator available for several of the P2P-only markets. Carried here
+   * rather than in a separate fetcher so the retry, timeout, circuit-breaker
+   * and user-agent behaviour is the same for every source.
+   */
+  body?: unknown;
 }
 
 /**
@@ -98,8 +108,15 @@ export async function fetchJson<T = unknown>(
       // rather than a cast past the global fetch's types.
       const init: RequestInit = {
         signal: ac.signal,
-        headers: { "User-Agent": UA, Accept: "application/json" },
+        headers: {
+          "User-Agent": UA,
+          Accept: "application/json",
+          ...(opts.body === undefined ? {} : { "Content-Type": "application/json" }),
+        },
         dispatcher,
+        ...(opts.body === undefined
+          ? {}
+          : { method: "POST", body: JSON.stringify(opts.body) }),
       };
       const res = await fetch(url, init);
       breaker.delete(host); // we got a reply; the host is reachable

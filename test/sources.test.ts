@@ -1,7 +1,9 @@
 import { readFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { SOURCES, sourcesFor } from "../src/lib/sources.js";
+import { readSource, SOURCES, sourcesFor } from "../src/lib/sources.js";
 import { LAUNCH_MARKETS } from "../src/lib/markets.js";
 import { MIN_OPERATORS, MIN_SOURCES } from "../src/lib/index-math.js";
 
@@ -256,5 +258,99 @@ test("the web app classifies every source this side declares", () => {
   const live = new Set(SOURCES.map((s) => s.id));
   for (const id of mapped.keys()) {
     assert.ok(live.has(id), `${id} is classified in the web app but no longer a source here`);
+  }
+});
+
+/**
+ * The one venue that is posted to rather than fetched.
+ *
+ * Bybit's P2P board has no GET form, so `SourceDef` carries an optional body
+ * and `readSource` hands it to `fetchJson`. The risk in that plumbing is
+ * silent: a body that never reaches the request produces a GET, which this
+ * endpoint answers with a connection failure rather than an error anybody
+ * would read as "the body was dropped". So the shape is pinned here, and the
+ * parse is exercised against a recorded response.
+ */
+test("the posted source carries a body and every other source does not", () => {
+  const posted = SOURCES.filter((s) => s.post !== undefined);
+  assert.ok(posted.length > 0, "the bybit board should be configured somewhere");
+  for (const s of posted) {
+    assert.equal(s.id, "bybit_p2p", `${s.id} posts a body — is that deliberate?`);
+    const body = s.post as Record<string, unknown>;
+    assert.equal(body.tokenId, "USDT", "the board must be asked for the USDT pair");
+    assert.equal(body.side, "1", "side 1 is the sell-ads list, the side a buyer pays");
+    assert.equal(
+      typeof body.currencyId,
+      "string",
+      "the currency has to travel in the body, not the url",
+    );
+  }
+  for (const s of SOURCES) {
+    if (s.id !== "bybit_p2p") {
+      assert.equal(s.post, undefined, `${s.id} (${s.market}) should be a plain GET`);
+    }
+  }
+});
+
+test("the posted source reads the cheapest advertisement", () => {
+  const bybit = SOURCES.find((s) => s.id === "bybit_p2p");
+  assert.ok(bybit, "no bybit source configured");
+  // Trimmed from a real response on 2026-12-06, out of order on purpose.
+  const recorded = {
+    result: {
+      items: [
+        { price: "12.49", id: "a" },
+        { price: "12.47", id: "b" },
+        { price: "12.50", id: "c" },
+      ],
+    },
+  };
+  assert.equal(bybit.parse(recorded), 12.47);
+  assert.throws(() => bybit.parse({ result: { items: [] } }), /empty P2P board/);
+  assert.throws(() => bybit.parse({ result: {} }), /not an array/);
+  assert.throws(() => bybit.parse({}), /not an object/);
+});
+
+test("a source with a body is actually POSTed, with the body", async () => {
+  // The shape tests above pin the definition; this one pins the plumbing,
+  // which is the part that can be removed without any test noticing. A local
+  // server records what arrived.
+  const seen: { method?: string; body: string; contentType?: string }[] = [];
+  const server = createServer((req, res) => {
+    let body = "";
+    req.on("data", (c) => (body += c));
+    req.on("end", () => {
+      seen.push({
+        method: req.method,
+        body,
+        contentType: req.headers["content-type"],
+      });
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ result: { items: [{ price: "7.5" }] } }));
+    });
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  const port = (server.address() as AddressInfo).port;
+
+  try {
+    const bybit = SOURCES.find((s) => s.id === "bybit_p2p")!;
+    const reading = await readSource(
+      { ...bybit, url: `http://127.0.0.1:${port}/board` },
+      { retries: 0 },
+    );
+    assert.equal(reading.ok, true, reading.error);
+    assert.equal(reading.rate, 7.5);
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0]!.method, "POST", "the body never made it into the request");
+    assert.equal(seen[0]!.contentType, "application/json");
+    assert.deepEqual(JSON.parse(seen[0]!.body), bybit.post);
+
+    // And the ordinary case is still a GET with no body at all.
+    const plain = SOURCES.find((s) => s.id === "binance_spot")!;
+    await readSource({ ...plain, url: `http://127.0.0.1:${port}/plain` }, { retries: 0 });
+    assert.equal(seen[1]!.method, "GET");
+    assert.equal(seen[1]!.body, "");
+  } finally {
+    await new Promise<void>((done) => server.close(() => done()));
   }
 });

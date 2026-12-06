@@ -267,11 +267,21 @@ before 1 December; what the window added to them is listed above.
   judgement about which venue is the truth, not a defect to patch.
 - **Source coverage is thin on some markets, and measurably so.** Uptime over
   the last thousand passes: USD/BRL 86.8%, USD/GHS 91.1%, USD/INR 94.0%,
-  everything else 99.6-100%. BRL's cause was structural rather than weather —
-  three feeds, two of them Binance, so any OKX failure left one operator and
-  paused the market. Foxbit, a Brazilian order book, is now its third operator,
-  which makes a single venue failing survivable. GHS and INR have not had the
-  same treatment.
+  everything else 99.6-100%. Two of the three are fixed by a third operator:
+  **Foxbit**, a Brazilian order book, for USD/BRL, and **Bybit P2P** for
+  USD/GHS, which quoted 12.47 against Binance's 12.40 and OKX's 12.49 on the
+  probe that added it. USD/INR has no usable third source and is left as it
+  is: every other Indian venue tried — CoinDCX, Zebpay, Bitbns, Giottus —
+  answers 403 to an automated request, and Bybit's INR board quotes about 89
+  against WazirX's 103 and Binance P2P's 99.5, so adding it would pause the
+  market under the outlier rule rather than protect it. A bad third source is
+  worse than two good ones.
+- **USD/INR's premium is a crypto-tax premium, not a currency gap.** It sits
+  around 8-9% over the official rate because USDT trades at a premium inside
+  India, where crypto carries a 30% tax and a 1% transaction levy — not
+  because the rupee has a parallel street market. Every price here is a USDT
+  pair used as a dollar proxy, and this is the market where that proxy
+  diverges most.
 - **Depth and executability are not measured at all.** Confirmed in the
   adapters rather than assumed: the Binance P2P endpoint returns one aggregate
   price and no quantities, and OKX returns an advertisement list carrying price

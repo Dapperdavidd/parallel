@@ -289,7 +289,7 @@ export default function MarketsPage() {
                   )}
                 </span>
                 <span style={{ display: "flex", justifyContent: "flex-end" }}>
-                  <StatusPill m={m} paused={m.paused} reason={m.pausedBecause} />
+                  <StatusPill m={m} paused={m.paused} reason={m.pausedBecause} loading={m.loading} />
                 </span>
               </div>
               {/* Why, not just that. A red pill with no explanation is the

@@ -44,6 +44,7 @@ export type VenueKind = "exchange" | "p2p";
 export const VENUE_KINDS: Record<string, VenueKind> = {
   binance_p2p: "p2p",
   binance_spot: "exchange",
+  bybit_p2p: "p2p",
   bitso: "exchange",
   btcturk: "exchange",
   coinsph: "exchange",

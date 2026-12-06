@@ -19,12 +19,33 @@ export function StatusPill({
   m,
   paused,
   reason,
+  loading,
 }: {
   m: Market;
   paused?: boolean;
   /** Plain words from the index, when there are any. */
   reason?: string | null;
+  /** The market board has not answered yet. */
+  loading?: boolean;
 }) {
+  /*
+   * Before the board answers, say nothing.
+   *
+   * The price cell already does this — it shows dots rather than the sample
+   * figure, because a stale number read as a live one. The status cell was
+   * left showing the listing *tier*, so a paused market announced itself as
+   * "Live" for as long as the first read took, which is exactly as long as a
+   * first glance lasts. Dots here too, for the same reason and in the same
+   * shape.
+   */
+  if (loading) {
+    return (
+      <span className="status" title="Checking whether this market is accepting positions">
+        <span className="dot" style={{ background: "var(--ink3)" }} />
+        ·&nbsp;&nbsp;·&nbsp;&nbsp;·
+      </span>
+    );
+  }
   // A paused market is not a tier — it is a market whose sources went away,
   // and it must not read as "Live" while that is true.
   if (paused) {
@@ -115,7 +136,7 @@ export function MarketRows({ codes }: { codes: string[] }) {
               )}
             </span>
             <span className="hide-sm">
-              <StatusPill m={m} paused={m.paused} />
+              <StatusPill m={m} paused={m.paused} loading={m.loading} />
             </span>
             <span className="hide-sm" style={{ textAlign: "right", color: "var(--ink2)", fontSize: 14 }}>
               {m.reg}
