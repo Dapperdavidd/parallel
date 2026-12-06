@@ -44,6 +44,7 @@
     "lock:state": "node --env-file-if-exists=.env ./node_modules/.bin/tsx src/tools/lock-state.ts",
     "lock:repro": "node --env-file-if-exists=.env ./node_modules/.bin/tsx src/tools/lock-repro.ts",
     "crank:recover": "node --env-file-if-exists=.env ./node_modules/.bin/tsx src/tools/crank-recover.ts",
+    "anchor:check": "node --env-file-if-exists=.env ./node_modules/.bin/tsx src/tools/anchor-check.ts",
     "market:replace": "node --env-file-if-exists=.env ./node_modules/.bin/tsx src/tools/market-replace.ts",
     "market:unhold": "node --env-file-if-exists=.env ./node_modules/.bin/tsx src/tools/market-unhold.ts",
     "threshold:resolve": "node --env-file-if-exists=.env ./node_modules/.bin/tsx src/tools/resolve-threshold.ts"

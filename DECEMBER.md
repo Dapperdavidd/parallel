@@ -236,6 +236,15 @@ before 1 December; what the window added to them is listed above.
   other twelve are left flat. A flat market accrues latent staleness and its
   first trade will open a gap the size of it, which `npm run crank:recover`
   clears in about a minute per market. USD/NGN is the market to demonstrate.
+  The engine does have a path that would close a flat asset's clock and the
+  market's together — the oracle reconfiguration inside `ConfigureAuthMark` —
+  but it is **not reachable here**, and that was established on chain rather
+  than assumed: simulated against USD/ZAR it returns `custom program error:
+  0x15`. For asset 0, which is every market we run, the gate additionally
+  requires market-wide quiescence, and all thirteen carry both a non-zero
+  `pnl_pos_tot` and `loss_stale_active = 1`. Clearing stored PnL on every
+  portfolio is the prerequisite, and that is a larger operation than the
+  problem it solves.
 - **Open interest on USD/NGN is partly ours, not customers'.** The held
   position belongs to the oracle authority's own portfolios. It is real
   on-chain exposure rather than a display figure, and it is a workaround for
