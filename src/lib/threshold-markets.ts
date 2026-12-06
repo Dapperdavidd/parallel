@@ -11,17 +11,27 @@
  * So this file is the contract. `threshold_resolutions` holds only computed
  * output. See DECISIONS.md §7.37.
  *
- * ## The one December market
+ * ## The December markets
+
+ * `ngn-1450-2026-12-04` — settled end to end, with a public proof page. It
+ * resolved the day before submission so the page shows a real outcome with a
+ * real trail rather than a worked example. Its threshold was set close to the
+ * prevailing rate deliberately: over the forty hours before it was written the
+ * index ranged 1,439.65 to 1,450.88, so 1,450 was a genuine question rather
+ * than a foregone one — and a near-the-money threshold is the case where the
+ * resolution *rules* actually matter, which is the thing being demonstrated.
  *
- * One market, settled end to end, with a public proof page — the scope the
- * owner chose over a broader build. It resolves the day before submission so
- * the page shows a real outcome with a real trail rather than a worked example.
+ * `ngn-1465-2026-12-09` — the open one. A settled question proves the
+ * machinery; it cannot be interacted with, and a reader who arrives after
+ * publication has nothing live to look at. This one is open, and its terms
+ * were fixed by the commit that added it, before `opensAt`, which is the whole
+ * point of keeping them in git.
  *
- * The threshold is set close to the prevailing rate deliberately. Over the
- * forty hours before it was written the index ranged 1,439.65 to 1,450.88, so
- * 1,450 is a genuine question rather than a foregone one — and a near-the-money
- * threshold is the case where the resolution *rules* actually matter, which is
- * the thing being demonstrated.
+ * Its threshold is sized from measurement, not taste. Over the 48 hours before
+ * it was written the index ranged 1,452.27 to 1,461.24 and drifted +0.15% a
+ * day, so 1,465 sits just above everything observed and about where three days
+ * of that drift would land. Neither answer was obvious when it was written —
+ * which is the only honest way to set one.
  */
 
 import { readFileSync } from "node:fs";

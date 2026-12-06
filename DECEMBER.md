@@ -11,7 +11,7 @@ claim. See [What is not new](#what-is-not-new) for what predates the window and
 |---|---|
 | Pre-hackathon commit | **`8225a10`** — *Include market registry in web deployment traces*, 30 November 2026 20:37 |
 | Window | 1 December 2026 onward |
-| Commits in the window | 45, `61e4cfa` … `d76bbec` |
+| Commits in the window | 49, from `61e4cfa` |
 | Reference point for the external audit | `2b7e32b`, 1 December 17:54 |
 
 Anything at or before `8225a10` predates the window. To see exactly what
@@ -108,7 +108,9 @@ Each market also has its own isolated liquidity vault, funded with 50,000 test
 USDC, with per-market notional and open-interest caps. Addresses are in
 `market-registry.json`.
 
-## The threshold market
+## The threshold markets
+
+### Settled: `ngn-1450-2026-12-04`
 
 | | |
 |---|---|
@@ -122,6 +124,25 @@ USDC, with per-market notional and open-interest caps. Addresses are in
 | Dispute window | 1 hour after publication |
 | Outcome | **NO** — median of 12 measurements 1449.08 NGN/USD, at or below the threshold |
 | Published | 2026-12-05 19:27 UTC, 3 of the 12 measurements on chain |
+
+### Open: `ngn-1465-2026-12-09`
+
+| | |
+|---|---|
+| Question | Will the USD/NGN street rate be above ₦1,465 at 16:00 UTC on 9 December 2026? |
+| Opens | 2026-12-07 00:00 UTC |
+| Positions close | 2026-12-09 15:00 UTC |
+| Deciding moment | 2026-12-09 16:00 UTC |
+
+A settled question proves the machinery and cannot be interacted with. This one
+is open, and its terms were fixed by the commit that added it — before
+`opensAt`, which is the whole point of keeping them in git rather than in a row
+somebody could edit.
+
+Its threshold is sized from measurement. Over the 48 hours before it was
+written the index ranged 1,452.27 to 1,461.24 and drifted +0.15% a day, so
+1,465 sits just above everything observed and about where three days of that
+drift would land. Neither answer was obvious when it was written.
 
 The question, the threshold, the deciding moment **and the conditions under
 which it voids** are fixed in `threshold-markets.json`, in the repository,
@@ -244,6 +265,13 @@ before 1 December; what the window added to them is listed above.
   drops it above that, and below it the board is always the outer value, so it
   costs the median a few bp). Whether that premium is friction or signal is a
   judgement about which venue is the truth, not a defect to patch.
+- **Source coverage is thin on some markets, and measurably so.** Uptime over
+  the last thousand passes: USD/BRL 86.8%, USD/GHS 91.1%, USD/INR 94.0%,
+  everything else 99.6-100%. BRL's cause was structural rather than weather —
+  three feeds, two of them Binance, so any OKX failure left one operator and
+  paused the market. Foxbit, a Brazilian order book, is now its third operator,
+  which makes a single venue failing survivable. GHS and INR have not had the
+  same treatment.
 - **Depth and executability are not measured at all.** Confirmed in the
   adapters rather than assumed: the Binance P2P endpoint returns one aggregate
   price and no quantities, and OKX returns an advertisement list carrying price

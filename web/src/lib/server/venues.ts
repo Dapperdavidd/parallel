@@ -48,6 +48,7 @@ export const VENUE_KINDS: Record<string, VenueKind> = {
   btcturk: "exchange",
   coinsph: "exchange",
   criptoya: "exchange",
+  foxbit: "exchange",
   luno: "exchange",
   okx_p2p: "p2p",
   quidax: "exchange",

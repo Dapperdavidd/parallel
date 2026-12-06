@@ -6,11 +6,43 @@ import { ToastProvider } from "@/components/Toast";
 import { LiveProvider } from "@/lib/live";
 import { FormatProvider } from "@/lib/format-provider";
 
+const DESCRIPTION =
+  "Long or short the dollar against the naira, the peso, the rupee and more. " +
+  "Priced from the street rate people actually pay. Devnet beta on Solana.";
+
+/**
+ * `metadataBase` is what makes the social card absolute.
+ *
+ * Open Graph consumers will not follow a relative image path, so without a
+ * base every shared link rendered as a bare domain with no title and no
+ * picture. Vercel supplies the deployment host at build time; the production
+ * alias is the fallback so a local build still produces usable tags.
+ */
+const SITE = new URL(
+  process.env.NEXT_PUBLIC_SITE_URL ??
+    (process.env.VERCEL_PROJECT_PRODUCTION_URL
+      ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+      : "https://parallel-dap3.vercel.app"),
+);
+
 export const metadata: Metadata = {
+  metadataBase: SITE,
   title: "Parallel — trade the parallel rate",
-  description:
-    "Long or short the dollar against the naira, the peso, the rupee and more. " +
-    "Priced from the street rate people actually pay. Devnet beta on Solana.",
+  description: DESCRIPTION,
+  applicationName: "Parallel",
+  openGraph: {
+    type: "website",
+    siteName: "Parallel",
+    title: "Parallel — trade the parallel rate",
+    description: DESCRIPTION,
+    url: SITE,
+    locale: "en",
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "Parallel — trade the parallel rate",
+    description: DESCRIPTION,
+  },
 };
 
 export const viewport: Viewport = {

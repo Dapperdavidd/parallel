@@ -16,6 +16,17 @@
       "closesAt": "2026-12-04T15:00:00.000Z",
       "resolvesAt": "2026-12-04T16:00:00.000Z",
       "disputeWindowMs": 3600000
+    },
+    {
+      "id": "ngn-1465-2026-12-09",
+      "indexMarket": "USD/NGN",
+      "question": "Will the USD/NGN street rate be above ₦1,465 at 16:00 UTC on 9 December 2026?",
+      "thresholdLocalPerUsd": 1465,
+      "direction": "above",
+      "opensAt": "2026-12-07T00:00:00.000Z",
+      "closesAt": "2026-12-09T15:00:00.000Z",
+      "resolvesAt": "2026-12-09T16:00:00.000Z",
+      "disputeWindowMs": 3600000
     }
   ]
 }

@@ -114,6 +114,31 @@ const bitso = (market: string, book: string): SourceDef => ({
   },
 });
 
+/**
+ * Foxbit (Brazil). {"data":[{"best":{"bid":{"price":"5.912"},"ask":{"price":"5.9121"}}}]}
+ *
+ * `USD/BRL` had three feeds and two of them were Binance, so any OKX hiccup
+ * dropped it to one operator and paused the market: 86.8% uptime over the last
+ * thousand passes, against 99.6-100% for almost everything else. The fix is a
+ * third operator, not a looser rule.
+ *
+ * Mercado Bitcoin, the PRD's choice, is behind Cloudflare and answers 403.
+ * Bitso has no BRL book. Foxbit is a Brazilian order book — about 8,500 trades
+ * and 4.4m USDT in the 24 hours it was added — and publishes best bid and ask,
+ * so the same mid rule as every other exchange applies.
+ */
+const foxbit = (market: string, pair: string): SourceDef => ({
+  id: "foxbit", label: "Foxbit", market, operator: "foxbit", kind: "exchange", quotes: "USDT",
+  url: `https://api.foxbit.com.br/rest/v3/markets/${pair}/ticker/24hr`,
+  parse: (j) => {
+    const rows = arr(obj(j, "foxbit").data, "foxbit.data");
+    const best = obj(obj(rows[0], "foxbit.data[0]").best, "foxbit.best");
+    const bid = obj(best.bid, "foxbit.best.bid");
+    const ask = obj(best.ask, "foxbit.best.ask");
+    return mid(bid.price, ask.price, "foxbit");
+  },
+});
+
 /** BtcTurk. {"data":[{"bid":50.437,"ask":50.438}]} */
 const btcturk = (market: string, pair: string): SourceDef => ({
   id: "btcturk", label: "BtcTurk", market, operator: "btcturk", kind: "exchange", quotes: "USDT",
@@ -213,7 +238,13 @@ export const SOURCES: readonly SourceDef[] = [
   // rule exists. OKX P2P is the second operator; the adapter is the same one
   // already serving KES, GHS, EGP and PKR, and it answered with 14 BRL ads
   // when added. Mercado Bitcoin, the PRD's choice, is behind Cloudflare.
+  //
+  // Foxbit is the third operator, added after measurement: with only Binance
+  // and OKX, an OKX failure left one operator and paused the market, which is
+  // why BRL managed 86.8% uptime over a thousand passes while most markets
+  // managed 100%. Three operators means a single venue failing is survivable.
   binanceSpot("USD/BRL", "USDTBRL"), binanceP2P("USD/BRL", "BRL"), okxP2P("USD/BRL", "BRL"),
+  foxbit("USD/BRL", "usdtbrl"),
 
   bitso("USD/MXN", "usdt_mxn"), binanceSpot("USD/MXN", "USDTMXN"), binanceP2P("USD/MXN", "MXN"),
 

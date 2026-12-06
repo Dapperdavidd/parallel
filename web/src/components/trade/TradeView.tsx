@@ -207,7 +207,14 @@ export function TradeView({
           the index, and the threshold market is a separate question decided
           from the same measurements. */}
       {thresholdMarkets
-        .filter((t) => t.indexMarket === `USD/${m.c}`)
+        // Only questions that have not been judged yet. A decided question has
+        // nothing to do with a position opened now, and the second market made
+        // that visible: the ticket carried a note about a threshold whose
+        // answer had already been published.
+        .filter(
+          (t) =>
+            t.indexMarket === `USD/${m.c}` && new Date(t.resolvesAt).getTime() > Date.now(),
+        )
         .map((t) => (
           <p
             key={t.id}
