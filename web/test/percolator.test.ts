@@ -4,13 +4,84 @@ import {
   approximateLiquidationPrice,
   assertEnginePriceSane,
   EngineLayoutError,
+  marketRiskState,
   notionalAtoms,
   POS_SCALE,
   portfolioState,
   PORTFOLIO_ACCOUNT_LEN,
+  settlementBlocked,
   sizeQForNotional,
 } from "@/lib/server/percolator";
 import { engineSign, pnlSign, sideOf } from "@/lib/side";
+
+/**
+ * A Percolator v16 market account, at the offsets the reader uses.
+ *
+ * Written out long-hand rather than built from the module's own constants,
+ * because a test that imports the number it is checking proves nothing about
+ * the layout. `test/engine-offsets.test.ts` on the service side pins these
+ * against the vendored canon.
+ */
+const ASSET_0 = 464 + 726 + 512;
+const marketAccount = (state: {
+  openInterestQ?: bigint;
+  storedPositions?: bigint;
+  assetSlotLast?: bigint;
+  currentSlot?: bigint;
+  lossStaleActive?: boolean;
+}): Buffer => {
+  const data = Buffer.alloc(2_200);
+  data.writeBigUInt64LE(694_028n, ASSET_0 + 25); // USD per 1,000 NGN
+  data.writeBigUInt64LE(state.assetSlotLast ?? 0n, ASSET_0 + 41);
+  data.writeBigUInt64LE(state.openInterestQ ?? 0n, ASSET_0 + 273);
+  data.writeBigUInt64LE(state.storedPositions ?? 0n, ASSET_0 + 305);
+  data.writeBigUInt64LE(state.currentSlot ?? 0n, 464 + 581);
+  data.writeUInt8(state.lossStaleActive ? 1 : 0, 464 + 591);
+  return data;
+};
+
+test("exposure and both settlement clocks are read from the chain account", () => {
+  const flat = marketRiskState(marketAccount({ assetSlotLast: 90n, currentSlot: 100n }));
+  assert.equal(flat.effectivePriceE6, 694_028n);
+  assert.equal(flat.assetSlotLast, 90n);
+  assert.equal(flat.currentSlot, 100n);
+  assert.equal(flat.exposed, false);
+
+  // Either side of open interest counts, and so does a stored position with no
+  // open interest left against it — the keeper reads the same four fields.
+  assert.equal(marketRiskState(marketAccount({ openInterestQ: 1n })).exposed, true);
+  assert.equal(marketRiskState(marketAccount({ storedPositions: 1n })).exposed, true);
+  assert.equal(marketRiskState(marketAccount({ lossStaleActive: true })).lossStaleActive, true);
+});
+
+test("an exposed market behind its settlement clock refuses new positions", () => {
+  const risk = marketRiskState(
+    marketAccount({ openInterestQ: 5_000_000n, assetSlotLast: 100n, currentSlot: 612_000n }),
+  );
+  assert.equal(settlementBlocked(risk), true);
+});
+
+test("a flat market is tradable however far behind it sits", () => {
+  // Twelve of the thirteen live markets are exactly this: millions of slots
+  // back, header flag set, and trading perfectly. A gate that read the flag
+  // alone would refuse all of them. See DECISIONS.md §7.33.
+  const risk = marketRiskState(
+    marketAccount({ assetSlotLast: 100n, currentSlot: 2_400_000n, lossStaleActive: true }),
+  );
+  assert.equal(risk.lossStaleActive, true);
+  assert.equal(settlementBlocked(risk), false);
+});
+
+test("an exposed market level with its clock is tradable", () => {
+  const level = marketRiskState(
+    marketAccount({ openInterestQ: 5_000_000n, assetSlotLast: 612_000n, currentSlot: 612_000n }),
+  );
+  assert.equal(settlementBlocked(level), false);
+});
+
+test("a market account too short for the fields is refused, not guessed", () => {
+  assert.throws(() => marketRiskState(Buffer.alloc(1_900)), /too short/);
+});
 
 test("size and notional are inverses of each other", () => {
   const priceE6 = 694_028n; // USD per 1,000 NGN, from the registry

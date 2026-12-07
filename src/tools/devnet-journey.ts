@@ -40,11 +40,13 @@ import {
 } from "@solana/web3.js";
 import { getAssociatedTokenAddressSync } from "@solana/spl-token";
 import {
+  assetEngineOffset,
   ixDeposit,
   ixInitPortfolio,
   PORTFOLIO_ACCOUNT_LEN,
   vaultAuthority,
 } from "../lib/percolator.js";
+import { parseAsset, parseMarketGroup } from "../vendor/percolator-v16/index.js";
 
 const GREEN = "\x1b[32m";
 const RED = "\x1b[31m";
@@ -424,6 +426,24 @@ async function main(): Promise<void> {
   );
   const mine = chain.portfolios?.find((p) => p.address === portfolio.publicKey.toBase58());
   step("the chain shows the open position", Boolean(mine && mine.positions.length > 0));
+
+  // Opening can briefly put an exposed market behind its settlement clock.
+  // The keeper closes that gap, but an immediate second risk-increasing trade
+  // would fail with 0x15 before it gets a pass. Wait for the chain's own state
+  // rather than treating a transient catch-up as a failed hedge flow.
+  const settlementDeadline = Date.now() + 5 * 60_000;
+  while (true) {
+    const account = await connection.getAccountInfo(marketKey, "confirmed");
+    if (!account) throw new Error("market account became unreadable after opening");
+    const group = parseMarketGroup(account.data);
+    const asset = parseAsset(account.data, assetEngineOffset(0), 0);
+    if (asset.slotLast >= group.currentSlot) break;
+    if (Date.now() >= settlementDeadline) {
+      throw new Error(`settlement still ${group.currentSlot - asset.slotLast} slots behind after five minutes`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5_000));
+  }
+  step("the keeper settles the market after the open", true);
 
   // ------------------------------------------------------------------ hedge --
   console.log(`\n${BOLD}Hedge${OFF}`);

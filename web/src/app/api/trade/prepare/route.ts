@@ -7,6 +7,8 @@ import {
   assertEnginePriceSane,
   marketRiskState,
   notionalAtoms,
+  SETTLEMENT_LOCK_REASON,
+  settlementBlocked,
   sizeQForNotional,
   tradeNoCpi,
 } from "@/lib/server/percolator";
@@ -117,6 +119,9 @@ export const POST = route("trade/prepare", { ceiling: CEILINGS.prepare }, async 
   if (!marketAccount) reject("unavailable", "The devnet market account is not readable right now");
 
   const risk = marketRiskState(marketAccount!.data);
+  // Refused here rather than by the engine: a wallet should never be asked to
+  // sign a transaction the program is certain to reject with 0x15.
+  if (settlementBlocked(risk)) reject("conflict", SETTLEMENT_LOCK_REASON);
   // Fails closed if the engine's price cannot be reconciled with our index —
   // the only check available against a layout change under our feet.
   const impactBps = assertEnginePriceSane(

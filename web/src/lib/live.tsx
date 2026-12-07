@@ -246,7 +246,11 @@ export interface MarketView extends Market {
    * which would differ between the server pass and hydration.
    */
   priceAgeSeconds: number | null;
-  /** This market will not take a new position. */
+  /**
+   * This market will not take a new position — because its sources failed, its
+   * price aged out, or the engine itself is refusing new positions on it.
+   * `pausedBecause` is the one that says which.
+   */
   paused: boolean;
   /** Why, in the index service's own vocabulary. */
   reason: string | null;
@@ -256,8 +260,9 @@ export interface MarketView extends Market {
   ageSeconds: number | null;
   /**
    * The last measurement is recent enough to trade on. Separate from `paused`
-   * because the remedies differ: paused means the sources failed, stale means
-   * the keeper stopped. See `lib/server/freshness.ts`.
+   * because the remedies differ: stale means the keeper stopped, while paused
+   * can also mean the sources failed or the engine is behind its settlement
+   * clock. See `lib/server/freshness.ts`.
    */
   fresh: boolean;
   /** The age at which this market stops accepting positions. */

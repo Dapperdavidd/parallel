@@ -85,6 +85,7 @@ export const GET = route("ready", { ceiling: CEILINGS.read, sameOrigin: false },
   const checks: Check[] = [];
 
   let liveMarkets = 0;
+  let openMarketIds: string[] = [];
   let totalMarkets = 0;
   try {
     const markets = await within(listMarkets(), "the market registry");
@@ -108,7 +109,10 @@ export const GET = route("ready", { ceiling: CEILINGS.read, sameOrigin: false },
     const all = [...ticks.values()];
     // Tradable, not merely stored: source health and age, from the same
     // definition the quote and prepare routes enforce.
-    liveMarkets = all.filter((tick) => openable(tick).ok).length;
+    openMarketIds = [...ticks.entries()]
+      .filter(([, tick]) => openable(tick).ok)
+      .map(([id]) => id);
+    liveMarkets = openMarketIds.length;
     checks.push({
       name: "index",
       ok: liveMarkets > 0,
@@ -149,6 +153,9 @@ export const GET = route("ready", { ceiling: CEILINGS.read, sameOrigin: false },
         keeper?: { marketsLossStale?: string[] };
       };
       settlementBlockedMarkets = health.keeper?.marketsLossStale ?? [];
+      // This count claims markets where a new position can open. Fresh index
+      // ticks alone do not cancel an on-chain settlement lock.
+      liveMarkets = openMarketIds.filter((id) => !settlementBlockedMarkets.includes(id)).length;
       checks.push({
         name: "settlement",
         ok: response.ok && settlementBlockedMarkets.length === 0,

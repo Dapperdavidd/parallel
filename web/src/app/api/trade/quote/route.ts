@@ -7,6 +7,8 @@ import {
   assertEnginePriceSane,
   marketRiskState,
   notionalAtoms,
+  SETTLEMENT_LOCK_REASON,
+  settlementBlocked,
   sizeQForNotional,
 } from "@/lib/server/percolator";
 import { CEILINGS, readJson, route } from "@/lib/server/request";
@@ -60,6 +62,9 @@ export const POST = route("trade/quote", { ceiling: CEILINGS.read }, async ({ re
   if (!account) reject("unavailable", "The devnet market account is not readable right now");
 
   const risk = marketRiskState(account!.data);
+  // Fresh prices do not mean the engine will take the other side of a new
+  // position. This is the same read the board and the status page make.
+  const blocked = settlementBlocked(risk);
   const impactBps = assertEnginePriceSane(risk.effectivePriceE6, tick!.unitPriceUsd!, market!.id);
 
   const notional = input.marginUsdc * input.leverage;
@@ -113,9 +118,11 @@ export const POST = route("trade/quote", { ceiling: CEILINGS.read }, async ({ re
       priceFresh: open.freshness.fresh,
       maxAgeSeconds: MAX_TRADABLE_AGE_SECONDS,
       /** False when a position cannot be opened at all right now, and why. */
-      tradable: open.ok && Boolean(vault),
+      tradable: open.ok && Boolean(vault) && !blocked,
       blockedBecause:
-        !open.ok
+        blocked
+          ? SETTLEMENT_LOCK_REASON
+          : !open.ok
           ? open.because
           : !vault
             ? "This market's liquidity is not ready yet."

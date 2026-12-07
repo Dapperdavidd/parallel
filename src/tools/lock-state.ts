@@ -49,7 +49,7 @@ console.log(
     `${"gap".padStart(12)}${"  OI".padEnd(6)}${"loss_stale".padStart(11)}${OFF}`,
 );
 
-let anyStale = false;
+const refusing: string[] = [];
 for (const { label, address } of targets) {
   const info = await conn.getAccountInfo(new PublicKey(address), "confirmed");
   if (!info) {
@@ -67,9 +67,12 @@ for (const { label, address } of targets) {
     asset.storedPosCountLong > 0n ||
     asset.storedPosCountShort > 0n;
   const stale = group.lossStaleActive !== 0;
-  if (stale) anyStale = true;
+  // The header flag is not the verdict. It reads 1 on a flat market that is
+  // millions of slots behind and trading perfectly, which is twelve of the
+  // thirteen below. Only exposure plus a positive gap refuses a trade.
+  if (exposed && gap > 0n) refusing.push(label);
 
-  const tone = stale ? RED : gap > 0n && exposed ? RED : gap > 0n ? "" : GREEN;
+  const tone = exposed && gap > 0n ? RED : gap > 0n ? "" : GREEN;
   console.log(
     `${label.padEnd(14)}${String(group.currentSlot).padStart(14)}` +
       `${String(asset.slotLast).padStart(14)}${tone}${String(gap).padStart(12)}${OFF}` +
@@ -81,8 +84,14 @@ console.log(
   `\n${DIM}A risk-increasing trade is refused (0x15) where the asset is exposed and the\n` +
     `gap is positive. A close reduces risk and is allowed either way.${OFF}`,
 );
-if (anyStale) {
-  console.log(`${RED}At least one market is loss-stale and will refuse new positions.${OFF}\n`);
+if (refusing.length > 0) {
+  console.log(
+    `${RED}Refusing new positions: ${refusing.join(", ")}.${OFF}` +
+      ` ${DIM}Run crank:recover to close the gap.${OFF}\n`,
+  );
 } else {
-  console.log(`${GREEN}No market is loss-stale.${OFF}\n`);
+  console.log(
+    `${GREEN}No market is refusing new positions.${OFF}` +
+      ` ${DIM}A loss_stale of 1 on a flat market does not block a trade.${OFF}\n`,
+  );
 }

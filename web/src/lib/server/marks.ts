@@ -3,7 +3,7 @@ import "server-only";
 import { Connection, PublicKey } from "@solana/web3.js";
 import { listMarkets } from "./data";
 import { rpcUrl } from "./env";
-import { marketRiskState } from "./percolator";
+import { marketRiskState, settlementBlocked } from "./percolator";
 import { warn } from "./log";
 
 /**
@@ -20,11 +20,20 @@ import { warn } from "./log";
  * is memoised for a few seconds. A burst of requests shares one RPC call, and
  * the route's own cache header absorbs the rest.
  *
- * A failure here is not a failure of the market board: the mark is omitted
- * and the board renders without it.
+ * Each mark also carries the one verdict only the chain can give: whether the
+ * engine would refuse a new position on that market. That makes a failure here
+ * more than cosmetic — a board with no mark cannot say a market is tradable —
+ * so a mark too old to trust is reported as such rather than rendered as
+ * though it were current.
  */
 
 export interface EngineMark {
+  /** When this chain account was read. Past `MARK_MAX_AGE_MS` it gates nothing. */
+  readAt: number;
+  /** The engine is behind its settlement clock here and will refuse to open. */
+  settlementBlocked: boolean;
+  /** The asset carries risk, so the settlement clock is live for it. */
+  exposed: boolean;
   /** USD per contract, as the engine holds it. */
   unitPriceUsd: number;
   effectivePriceE6: string;
@@ -33,6 +42,18 @@ export interface EngineMark {
 }
 
 const FRESH_MS = 5_000;
+
+/**
+ * How long a chain read may stand in for the present when the answer decides
+ * whether a trade is allowed. Longer than the memo window above, so an ordinary
+ * cache hit is still authoritative, but short enough that a run of failed reads
+ * stops the board claiming a market is open on minute-old evidence.
+ */
+export const MARK_MAX_AGE_MS = 15_000;
+
+/** Fresh enough to gate a trade on. A missing mark never is. */
+export const markUsable = (mark: { readAt: number } | null, now: number): boolean =>
+  mark !== null && now - mark.readAt < MARK_MAX_AGE_MS;
 
 let cache: { at: number; marks: Map<string, EngineMark> } | null = null;
 let inFlight: Promise<Map<string, EngineMark>> | null = null;
@@ -57,6 +78,9 @@ async function read(): Promise<Map<string, EngineMark>> {
       if (!(priceE6 > 0)) return;
       const scale = priceE6 / 1e6;
       out.set(market.id, {
+        readAt: Date.now(),
+        settlementBlocked: settlementBlocked(risk),
+        exposed: risk.exposed,
         unitPriceUsd: scale,
         effectivePriceE6: risk.effectivePriceE6.toString(),
         // Open interest in contracts times the price, in whole tUSDC.

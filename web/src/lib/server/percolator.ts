@@ -9,13 +9,23 @@ export const PERCOLATOR_PROGRAM_ID = new PublicKey(
 export const POS_SCALE = 1_000_000n;
 export const PORTFOLIO_ACCOUNT_LEN = 9_411;
 
+// Percolator v16 field offsets, for the market header and for asset 0 — the
+// only asset any of our markets uses. The canon these mirror is `MG` and `AS`
+// in `src/vendor/percolator-v16/constants.ts`; the service and the web app are
+// separate deployables and cannot import each other, so `test/engine-offsets
+// .test.ts` reads this file as text and pins every number against that canon.
 const MARKET_GROUP_OFF = 464;
+const CURRENT_SLOT_OFF = MARKET_GROUP_OFF + 581;
+const LOSS_STALE_ACTIVE_OFF = MARKET_GROUP_OFF + 591;
 const MARKET_GROUP_HEADER_LEN = 726;
 const ASSET_ORACLE_WRAPPER_LEN = 512;
 const ASSET_STATE_OFF = MARKET_GROUP_OFF + MARKET_GROUP_HEADER_LEN + ASSET_ORACLE_WRAPPER_LEN;
 const EFFECTIVE_PRICE_OFF = ASSET_STATE_OFF + 25;
+const ASSET_SLOT_LAST_OFF = ASSET_STATE_OFF + 41;
 const OI_LONG_OFF = ASSET_STATE_OFF + 273;
 const OI_SHORT_OFF = ASSET_STATE_OFF + 289;
+const STORED_POS_LONG_OFF = ASSET_STATE_OFF + 305;
+const STORED_POS_SHORT_OFF = ASSET_STATE_OFF + 313;
 const PORTFOLIO_STATE_OFF = 16;
 export const PORTFOLIO_OWNER_OFF = PORTFOLIO_STATE_OFF + 100;
 const PORTFOLIO_CAPITAL_OFF = PORTFOLIO_STATE_OFF + 132;
@@ -78,13 +88,64 @@ export function portfolioState(data: Buffer) {
 }
 
 export function marketRiskState(data: Buffer) {
-  if (data.length < OI_SHORT_OFF + 16) throw new Error("Percolator market account is too short");
+  if (data.length < STORED_POS_SHORT_OFF + 8) {
+    throw new Error("Percolator market account is too short");
+  }
+  const openInterestLongQ = u128(data, OI_LONG_OFF);
+  const openInterestShortQ = u128(data, OI_SHORT_OFF);
+  const storedPositions =
+    data.readBigUInt64LE(STORED_POS_LONG_OFF) + data.readBigUInt64LE(STORED_POS_SHORT_OFF);
   return {
     effectivePriceE6: data.readBigUInt64LE(EFFECTIVE_PRICE_OFF),
-    openInterestLongQ: u128(data, OI_LONG_OFF),
-    openInterestShortQ: u128(data, OI_SHORT_OFF),
+    openInterestLongQ,
+    openInterestShortQ,
+    /**
+     * Whether the asset carries risk, by the same four fields the keeper
+     * reads: effective open interest either way, and positions stored against
+     * it. An asset with none of them cannot be behind its settlement clock
+     * however far back its slot sits.
+     */
+    exposed: openInterestLongQ > 0n || openInterestShortQ > 0n || storedPositions > 0n,
+    /** Asset 0's settlement clock, and the market's own. */
+    assetSlotLast: data.readBigUInt64LE(ASSET_SLOT_LAST_OFF),
+    currentSlot: data.readBigUInt64LE(CURRENT_SLOT_OFF),
+    /**
+     * The group-wide flag. It gates withdrawals; it is deliberately not what
+     * `settlementBlocked` reads. See the note there.
+     */
+    lossStaleActive: data.readUInt8(LOSS_STALE_ACTIVE_OFF) !== 0,
   };
 }
+
+/**
+ * Will the engine refuse to open a position on this market right now?
+ *
+ * It advances an asset's settlement clock only while that asset carries
+ * exposure, so an exposed asset whose `slot_last` has fallen behind the
+ * market's `current_slot` holds unsettled loss state, and every
+ * risk-increasing trade is refused with `EngineLockActive` (0x15). Closing a
+ * position is never refused — that distinction is the whole of the copy below.
+ *
+ * This is deliberately the same rule as `lossStaleMarkets` in
+ * `src/lib/keeper-health.ts`. The status page shows both answers at once, from
+ * two different RPC reads, so they must not be able to contradict each other.
+ *
+ * It is not the header's `loss_stale_active` flag, which summarises whichever
+ * asset the engine touched last and is set on a flat asset too: it reads 1 on
+ * all thirteen of our markets, twelve of which trade perfectly. The program
+ * says as much itself, in `asset_local_loss_stale_view`
+ * (`reference/percolator-prog/src/v16_program.rs`, ~6160).
+ */
+export function settlementBlocked(risk: {
+  exposed: boolean;
+  assetSlotLast: bigint;
+  currentSlot: bigint;
+}): boolean {
+  return risk.exposed && risk.assetSlotLast < risk.currentSlot;
+}
+
+export const SETTLEMENT_LOCK_REASON =
+  "Settlement is behind its clock, so this market is not accepting new positions yet. Existing positions can still be closed.";
 
 export function sizeQForNotional(notionalAtoms: bigint, priceE6: bigint): bigint {
   if (notionalAtoms <= 0n || priceE6 <= 0n) throw new Error("Trade size and price must be positive");

@@ -68,8 +68,12 @@ export function StatusBoard() {
   }, [load]);
 
   const stale = markets.filter((m) => m.live && (m.ageSeconds ?? 0) > STALE_AFTER);
-  const paused = markets.filter((m) => m.paused);
+  // Two readings of the same chain state, from two different RPC reads: the
+  // keeper's, in `/api/ready`, and the app's own, which reaches the board as a
+  // paused market. A settlement block shows up in both, so it is named once
+  // here and subtracted from the paused count rather than counted twice.
   const blocked = ready?.settlementBlockedMarkets ?? [];
+  const paused = markets.filter((m) => m.paused && !blocked.includes(`USD/${m.c}`));
 
   const headline = failed
     ? { tone: "down", words: "We cannot reach Parallel from your browser" }
@@ -78,10 +82,13 @@ export function StatusBoard() {
       : !ready.ready
         ? { tone: "down", words: "Trading is unavailable" }
         : blocked.length > 0
-          ? { tone: "degraded", words: `${blocked.join(", ")} is refusing new positions` }
-        : stale.length > 0
-          ? { tone: "degraded", words: "Trading, with some stale prices" }
-          : { tone: "up", words: "Operational" };
+          ? {
+              tone: "degraded",
+              words: `${blocked.join(", ")} ${blocked.length === 1 ? "is" : "are"} refusing new positions`,
+            }
+          : stale.length > 0
+            ? { tone: "degraded", words: "Trading, with some stale prices" }
+            : { tone: "up", words: "Operational" };
 
   return (
     <>
@@ -90,7 +97,7 @@ export function StatusBoard() {
         <b>{headline.words}</b>
         {ready && (
           <span className="smeta">
-            {ready.marketsLive} of {ready.marketsTotal} markets priced
+            {ready.marketsLive} of {ready.marketsTotal} markets tradable
             {paused.length > 0 && ` · ${paused.length} paused`}
             {blocked.length > 0 && ` · ${blocked.length} settlement blocked`}
             {stale.length > 0 && ` · ${stale.length} stale`}

@@ -9,7 +9,8 @@ import {
   MAX_TRADABLE_AGE_SECONDS,
   openable,
 } from "@/lib/server/freshness";
-import { engineMarks } from "@/lib/server/marks";
+import { engineMarks, markUsable } from "@/lib/server/marks";
+import { SETTLEMENT_LOCK_REASON } from "@/lib/server/percolator";
 import { CEILINGS, route } from "@/lib/server/request";
 import { ok } from "@/lib/server/respond";
 import { indicativeOnly } from "@/lib/server/venues";
@@ -90,9 +91,8 @@ export interface LiveMarket {
    * stops claiming anything the moment a market actually carries a position.
    * Null when the market account was unreadable.
    *
-   * Open interest is floored to whole tUSDC upstream, so exposure under 1
-   * tUSDC reads as flat. That errs the safe way: it shows the caveat when it
-   * might not be needed, rather than hiding it when it is.
+   * The exposure flag reads exact contract units from the chain, including
+   * positions below one whole tUSDC.
    */
   activelySettled: boolean | null;
   ts: string | null;
@@ -224,6 +224,11 @@ export const GET = route(
       // One definition of tradable, shared with the quote and prepare routes.
       const open = openable(t ?? null, now);
       const mark = marks.get(m.id) ?? null;
+      // Two separate conditions, and both have to hold before this row may
+      // claim a position can be opened: a chain read recent enough to trust,
+      // and an engine that is not refusing new positions on this market.
+      const usable = markUsable(mark, now);
+      const blocked = mark?.settlementBlocked === true;
       const basisBps =
         mark && t?.unitPriceUsd
           ? Math.round((mark.unitPriceUsd / t.unitPriceUsd - 1) * 10_000)
@@ -245,7 +250,7 @@ export const GET = route(
         unitLabel: m.unitLabel,
         maxLeverage: m.maxLeverage,
         status,
-        acceptingPositions: open.ok,
+        acceptingPositions: open.ok && usable && !blocked,
         fresh: open.freshness.fresh,
         maxAgeSeconds: MAX_TRADABLE_AGE_SECONDS,
         reason: t?.reason ?? null,
@@ -253,8 +258,7 @@ export const GET = route(
         sourceCount: t?.sourcesUsed?.length ?? 0,
         sourcesTried: t?.breakdown?.length ?? t?.sourcesUsed?.length ?? 0,
         indicativeOnly: indicativeOnly(t?.sourcesUsed ?? []),
-        activelySettled:
-          mark === null ? null : mark.openInterestLongUsdc + mark.openInterestShortUsdc > 0,
+        activelySettled: mark?.exposed ?? null,
         lastPrice: lastPrices[i]?.median ?? null,
         lastPriceAt: lastPrices[i]?.ts ?? null,
         lastPriceAgeSeconds: lastPrices[i]?.ts
@@ -266,8 +270,15 @@ export const GET = route(
         // A market whose sources failed explains itself in the index
         // service's vocabulary; one whose sources were fine but whose price
         // has aged out needs the other sentence.
-        pausedBecause:
-          status === "ok" ? open.because : pausedBecause(status, t?.reason ?? null),
+        pausedBecause: !open.ok
+          ? status === "ok"
+            ? open.because
+            : pausedBecause(status, t?.reason ?? null)
+          : !usable
+            ? "The devnet market account is not readable right now. New positions are paused."
+            : blocked
+              ? SETTLEMENT_LOCK_REASON
+              : null,
         change24hPct: change24h(days[i] ?? { reference: null, hasFullDay: false }, t?.median ?? null),
         lastPushTx: t?.pushedTx ?? null,
         marketAccount: m.market,
