@@ -145,13 +145,23 @@ export async function pushMarket(
 const CRANKS_PER_TX = 16;
 
 /**
- * How much catching-up one pass will attempt before giving the loop back.
+ * How long one pass will spend grinding a market's settlement backlog.
  *
- * A pass should not run for minutes. Anything larger than this is a backlog
- * that `npm run crank:recover` exists to grind down, not something to do
- * inside a two-minute cycle.
+ * This was a fixed 64 cranks — 640 slots — on the reasoning that anything
+ * larger is a job for `npm run crank:recover`. That reasoning assumed a human
+ * would be watching. On 2026-12-07 the host suspended the whole unit for 757
+ * minutes; USD/NGN came back more than 512,000 slots behind its own clock,
+ * refusing every new position, and 640 slots a pass would have taken **two and
+ * a half days** to clear it — longer than the market had before the open
+ * question it settles was due.
+ *
+ * A clock is the honest budget. It spends what the cadence can afford, scales
+ * with however fast the RPC happens to be, and turns a day-long backlog into
+ * a few hours without anybody being awake for it. The per-pass deadline in
+ * `main` is still the outer bound, and `crank:recover` still exists for when
+ * somebody wants it finished now.
  */
-const MAX_CATCHUP_CRANKS_PER_PASS = 64;
+const CATCHUP_BUDGET_MS = 30_000;
 
 /**
  * The slot to ask a crank to settle to.
@@ -276,7 +286,8 @@ export async function crankMarket(
   const first = portfolios[0];
   if (first) {
     let spent = 0;
-    while (spent < MAX_CATCHUP_CRANKS_PER_PASS) {
+    const until = Date.now() + CATCHUP_BUDGET_MS;
+    while (Date.now() < until) {
       const current = await getAccountData(conn, market);
       if (settlementGap(current, entry.assetIndex) <= 0n) break;
       const latest = parseAsset(current, assetEngineOffset(entry.assetIndex), entry.assetIndex);

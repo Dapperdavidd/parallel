@@ -27,11 +27,51 @@ const children = [
   }),
 ];
 
+/**
+ * Keep the unit awake.
+ *
+ * The host suspends a free instance after about fifteen minutes with no
+ * inbound HTTP, and suspending it stops the keeper with it — the index simply
+ * stops measuring. On 2026-12-07 that cost 757 minutes: every market's last
+ * reading was 01:35 UTC and the next was 14:12, the moment something finally
+ * requested /health. Over the two days either side of that hole the cadence
+ * was a 2.3-minute median, so this is the only gap of its kind and it was
+ * worth twelve hours of the index.
+ *
+ * A request from here to our own public URL arrives at the platform's edge as
+ * ordinary inbound traffic, which is what the idle timer watches. Ten minutes
+ * leaves room for one to fail.
+ *
+ * It is a mitigation, not a guarantee: it keeps a living process from idling
+ * out and **cannot wake a unit the platform has already suspended**. The
+ * durable fixes are an instance that does not sleep, or an external monitor
+ * that pings this URL. Both are the operator's call, not something a process
+ * can do for itself.
+ */
+const publicUrl = process.env.PARALLEL_PUBLIC_URL ?? process.env.RENDER_EXTERNAL_URL;
+const KEEP_AWAKE_MS = 10 * 60 * 1000;
+let keepAwake;
+if (publicUrl) {
+  const target = new URL("/health", publicUrl).toString();
+  console.log(`keep-awake: pinging ${target} every ${KEEP_AWAKE_MS / 60000} minutes`);
+  keepAwake = setInterval(() => {
+    // Never throw out of here: the ping failing is not a reason to take the
+    // services down, and /health answers 503 whenever anything is unhealthy.
+    fetch(target, { method: "GET", signal: AbortSignal.timeout(20_000) }).catch((error) => {
+      console.error(`keep-awake ping failed: ${error?.message ?? error}`);
+    });
+  }, KEEP_AWAKE_MS);
+  keepAwake.unref?.();
+} else {
+  console.log("keep-awake: no public url configured, skipping (local run)");
+}
+
 let stopping = false;
 
 function stop(signal = "SIGTERM") {
   if (stopping) return;
   stopping = true;
+  if (keepAwake) clearInterval(keepAwake);
   for (const child of children) {
     if (!child.killed) child.kill(signal);
   }

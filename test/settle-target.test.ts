@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { MAX_ACCRUAL_DT_SLOTS } from "../src/lib/percolator.js";
+import { readFileSync } from "node:fs";
 import { settleTarget } from "../src/services/keeper.js";
 
 /**
@@ -95,4 +96,30 @@ test("a pass closes more gap than the oracle push opens", () => {
   const perPass = 64n * MAX_ACCRUAL_DT_SLOTS;
   assert.equal(perPass, 640n);
   assert.ok(perPass > 300n, "a pass that closes less than it drifts never recovers");
+});
+
+/**
+ * The catch-up budget is a clock, not a count.
+ *
+ * A fixed 64 cranks a pass clears 640 slots, which is right for ordinary
+ * drift and useless for a backlog. The host suspended the unit for 757
+ * minutes on 2026-12-07 and USD/NGN came back over 512,000 slots behind its
+ * own clock, refusing new positions; at 640 slots a pass that is two and a
+ * half days. The constant is pinned here because the failure it prevents is
+ * silent — a market simply stays untradable for days while the keeper reports
+ * clean passes.
+ */
+test("one pass spends a bounded wall-clock budget closing a backlog", () => {
+  const source = readFileSync("src/services/keeper.ts", "utf8");
+  const declared = source.match(/const CATCHUP_BUDGET_MS = (\d[\d_]*);/);
+  assert.ok(declared, "the catch-up budget should be a named constant in milliseconds");
+  const ms = Number(declared[1]!.replace(/_/g, ""));
+  assert.ok(ms >= 5_000, `${ms}ms is too short to land a transaction`);
+  // The loop runs inside a pass whose own deadline is max(90s, cadence * 3).
+  assert.ok(ms <= 60_000, `${ms}ms risks overrunning the pass deadline`);
+  assert.match(
+    source,
+    /while \(Date\.now\(\) < until\)/,
+    "the catch-up loop is bounded by a count again, not a clock",
+  );
 });
