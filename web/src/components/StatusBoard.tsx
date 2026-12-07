@@ -21,6 +21,7 @@ interface Ready {
   mode: string;
   marketsLive: number;
   marketsTotal: number;
+  settlementBlockedMarkets?: string[];
   checks: { name: string; ok: boolean; detail: string }[];
   at: string;
 }
@@ -29,6 +30,7 @@ const CHECK_WORDS: Record<string, string> = {
   registry: "Market configuration",
   index: "Price index",
   devnet: "Solana devnet",
+  settlement: "On-chain settlement",
 };
 
 const ago = (seconds: number): string => {
@@ -67,6 +69,7 @@ export function StatusBoard() {
 
   const stale = markets.filter((m) => m.live && (m.ageSeconds ?? 0) > STALE_AFTER);
   const paused = markets.filter((m) => m.paused);
+  const blocked = ready?.settlementBlockedMarkets ?? [];
 
   const headline = failed
     ? { tone: "down", words: "We cannot reach Parallel from your browser" }
@@ -74,6 +77,8 @@ export function StatusBoard() {
       ? { tone: "wait", words: "Checking…" }
       : !ready.ready
         ? { tone: "down", words: "Trading is unavailable" }
+        : blocked.length > 0
+          ? { tone: "degraded", words: `${blocked.join(", ")} is refusing new positions` }
         : stale.length > 0
           ? { tone: "degraded", words: "Trading, with some stale prices" }
           : { tone: "up", words: "Operational" };
@@ -85,8 +90,9 @@ export function StatusBoard() {
         <b>{headline.words}</b>
         {ready && (
           <span className="smeta">
-            {ready.marketsLive} of {ready.marketsTotal} markets tradable
+            {ready.marketsLive} of {ready.marketsTotal} markets priced
             {paused.length > 0 && ` · ${paused.length} paused`}
+            {blocked.length > 0 && ` · ${blocked.length} settlement blocked`}
             {stale.length > 0 && ` · ${stale.length} stale`}
             {" · checked "}
             {new Date(ready.at).toLocaleTimeString()}
@@ -123,8 +129,9 @@ export function StatusBoard() {
         <h2 style={{ fontSize: 22, letterSpacing: "-.02em" }}>Markets</h2>
         <div className="mtable" style={{ border: "1px solid var(--ln)", marginTop: 14 }}>
           {markets.map((m) => {
+            const settlementBlocked = blocked.includes(`USD/${m.c}`);
             const isStale = m.live && (m.ageSeconds ?? 0) > STALE_AFTER;
-            const tone = m.paused ? "down" : isStale ? "degraded" : m.live ? "up" : "wait";
+            const tone = m.paused || settlementBlocked ? "down" : isStale ? "degraded" : m.live ? "up" : "wait";
             return (
               <div className="srow" key={m.c}>
                 <b>
@@ -134,14 +141,16 @@ export function StatusBoard() {
                   </AppLink>
                 </b>
                 <span className="mono">
-                  {m.paused
+                  {settlementBlocked
+                    ? "positions blocked"
+                    : m.paused
                     ? "paused"
                     : m.live
                       ? `${m.ageSeconds === null ? "live" : ago(m.ageSeconds)} · ${m.sourceCount}/${m.sourcesTried}`
                       : "no price"}
                 </span>
                 <span className="swhy">
-                  {m.pausedBecause ??
+                  {(settlementBlocked ? "The engine is behind its settlement clock and refuses new positions. Existing positions can still close." : m.pausedBecause) ??
                     (isStale
                       ? "The last measurement is older than we aim for. Trading continues against it."
                       : m.live

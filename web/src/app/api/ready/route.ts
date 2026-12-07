@@ -112,7 +112,7 @@ export const GET = route("ready", { ceiling: CEILINGS.read, sameOrigin: false },
     checks.push({
       name: "index",
       ok: liveMarkets > 0,
-      detail: `${liveMarkets} of ${totalMarkets || ticks.size} markets tradable`,
+      detail: `${liveMarkets} of ${totalMarkets || ticks.size} markets priced and fresh`,
       required: true,
     });
 
@@ -134,6 +134,33 @@ export const GET = route("ready", { ceiling: CEILINGS.read, sameOrigin: false },
     keeperDetail = describe(error);
   }
   checks.push({ name: "keeper", ok: keeperOk, detail: keeperDetail, required: true });
+
+  // Index freshness does not prove that Percolator will accept an opening
+  // trade. The keeper's public health probe reads the settlement gate on chain.
+  let settlementBlockedMarkets: string[] = [];
+  const signerUrl = process.env.PARALLEL_SIGNER_URL;
+  if (signerUrl) {
+    try {
+      const response = await within(fetch(new URL("/health", signerUrl), { cache: "no-store" }), "keeper health");
+      const health = (await response.json()) as {
+        ok?: boolean;
+        problems?: string[];
+        warnings?: string[];
+        keeper?: { marketsLossStale?: string[] };
+      };
+      settlementBlockedMarkets = health.keeper?.marketsLossStale ?? [];
+      checks.push({
+        name: "settlement",
+        ok: response.ok && settlementBlockedMarkets.length === 0,
+        detail: settlementBlockedMarkets.length
+          ? `refusing new positions: ${settlementBlockedMarkets.join(", ")}`
+          : response.ok ? "keeper reports no settlement blocks" : (health.problems ?? ["keeper health unavailable"]).join("; "),
+        required: false,
+      });
+    } catch (error) {
+      checks.push({ name: "settlement", ok: false, detail: describe(error), required: false });
+    }
+  }
 
   try {
     const slot = await within(new Connection(rpcUrl(), "confirmed").getSlot("confirmed"), "devnet");
@@ -177,6 +204,7 @@ export const GET = route("ready", { ceiling: CEILINGS.read, sameOrigin: false },
     /** Markets a position could be opened on right now — not merely stored. */
     marketsLive: liveMarkets,
     marketsTotal: totalMarkets,
+    settlementBlockedMarkets,
     lastIndexWriteAt,
     lastPushTx,
     checks,

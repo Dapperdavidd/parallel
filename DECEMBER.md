@@ -11,7 +11,7 @@ claim. See [What is not new](#what-is-not-new) for what predates the window and
 |---|---|
 | Pre-hackathon commit | **`8225a10`** — *Include market registry in web deployment traces*, 30 November 2026 20:37 |
 | Window | 1 December 2026 onward |
-| Commits in the window | 49, from `61e4cfa` |
+| Commits in the window | Run `git rev-list --count 8225a10..HEAD` for the current count; the window starts at `61e4cfa` |
 | Reference point for the external audit | `2b7e32b`, 1 December 17:54 |
 
 Anything at or before `8225a10` predates the window. To see exactly what
@@ -109,6 +109,12 @@ USDC, with per-market notional and open-interest caps. Addresses are in
 `market-registry.json`.
 
 ## The threshold markets
+
+**Submission description:** these are public questions resolved against the
+street-rate index. Choosing a side opens an ordinary leveraged perpetual
+position. It does not buy a binary YES/NO payout, and a position does not
+automatically close or pay out when the question resolves. The published
+outcome and evidence trail are real; binary settlement is not implemented.
 
 ### Settled: `ngn-1450-2026-12-04`
 
@@ -222,6 +228,14 @@ keeper, the thirteen-currency market set and the trading interface all existed
 before 1 December; what the window added to them is listed above.
 
 ## Known limitations
+
+- **No wallet withdrawal path.** Deposits and trading work on devnet, but the
+  app cannot return collateral from a portfolio to its wallet. Do not describe
+  a closed trade as a completed withdrawal.
+- **Check live settlement before demonstrating NGN.** Fresh index measurements
+  alone do not prove the engine accepts new positions. The keeper's `/health`
+  response reports markets behind their settlement clock. A live signed open
+  and close is the final proof of the demo path.
 
 - **Devnet only.** The web application enforces it. Mainnet is a separate
   release gate with funding, legal, key-custody and review conditions that are
