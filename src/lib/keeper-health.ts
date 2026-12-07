@@ -58,6 +58,29 @@ export const MAX_TICK_AGE_MS = 6 * 60_000;
  */
 export const MAX_PUSH_AGE_MS = 25 * 60_000;
 
+/**
+ * What the fee payer must hold, in lamports.
+ *
+ * On 2026-12-06 at 00:10 UTC the oracle authority ran out of SOL. Pushes
+ * stopped there and did not resume for 2,287 minutes, until it was refunded by
+ * hand on the 7th at 14:17. Nothing anywhere said *why*: `/health` reported
+ * "no on-chain push for N minutes", which is the symptom, so the monitor
+ * opened an incident naming the wrong thing and the real cause went unread for
+ * a day and a half.
+ *
+ * A balance is the one fault that announces itself in advance, so it should be
+ * read before it bites. At the observed burn — about 78 pushes an hour across
+ * thirteen markets, 5,000 lamports each — the warning floor is roughly two
+ * days of warning and the problem floor about twelve hours. The problem floor
+ * is deliberately *before* zero: a push that fails has already cost the index
+ * its trail.
+ */
+export const FEE_PAYER_WARN_LAMPORTS = 20_000_000;
+export const FEE_PAYER_PROBLEM_LAMPORTS = 5_000_000;
+
+const LAMPORTS_PER_SOL = 1_000_000_000;
+const sol = (lamports: number): string => (lamports / LAMPORTS_PER_SOL).toFixed(4);
+
 export interface KeeperHealth {
   /** False when something a monitor should wake somebody for is wrong. */
   ok: boolean;
@@ -75,6 +98,11 @@ export interface KeeperHealth {
   /** When the index was last written, whatever its status. */
   lastTickAt: string | null;
   lastTickAgeSeconds: number | null;
+  /**
+   * What the oracle fee payer holds, in lamports, or null when it was not
+   * read. Null is not a fault: an unread balance is not a low one.
+   */
+  feePayerLamports: number | null;
   /** When a tick last reached the chain, and which transaction. */
   lastPushAt: string | null;
   lastPushAgeSeconds: number | null;
@@ -127,6 +155,8 @@ export function judgeKeeper(
    * 503 on the endpoint UptimeRobot watches, every few minutes.
    */
   lastPush: { ts: string; tx: string } | null = null,
+  /** What the fee payer holds, when it was read. See the floors above. */
+  feePayerLamports: number | null = null,
 ): KeeperHealth {
   const problems: string[] = [];
   const warnings: string[] = [];
@@ -178,6 +208,18 @@ export function judgeKeeper(
 
   if (tradable === 0) problems.push("no market is tradable");
 
+  // Named as a cause, not a symptom: "no on-chain push" is what a dry fee
+  // payer looks like from the outside, and reading that phrase cost a day.
+  if (feePayerLamports !== null) {
+    if (feePayerLamports < FEE_PAYER_PROBLEM_LAMPORTS) {
+      problems.push(
+        `the oracle fee payer holds ${sol(feePayerLamports)} SOL — pushes are about to fail`,
+      );
+    } else if (feePayerLamports < FEE_PAYER_WARN_LAMPORTS) {
+      warnings.push(`the oracle fee payer holds ${sol(feePayerLamports)} SOL — fund it soon`);
+    }
+  }
+
   /**
    * A loss-stale market warns; every market loss-stale is an outage.
    *
@@ -202,6 +244,7 @@ export function judgeKeeper(
     warnings,
     lastTickAt,
     lastTickAgeSeconds: seconds(tickAge),
+    feePayerLamports,
     lastPushAt,
     lastPushAgeSeconds: seconds(pushAge),
     lastPushTx,
@@ -218,6 +261,7 @@ export async function keeperHealth(
   marketIds: string[],
   now: number = Date.now(),
   lossStale: string[] = [],
+  feePayerLamports: number | null = null,
 ): Promise<KeeperHealth> {
   /**
    * Two windows, because the two questions have different cadences.
@@ -245,7 +289,7 @@ export async function keeperHealth(
     }
   }
 
-  return judgeKeeper(latest, marketIds.length, now, lossStale, lastPush);
+  return judgeKeeper(latest, marketIds.length, now, lossStale, lastPush, feePayerLamports);
 }
 
 // ------------------------------------------------------------ loss-stale --

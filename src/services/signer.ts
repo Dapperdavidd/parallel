@@ -33,7 +33,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { createHmac, createPrivateKey, sign, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { Connection, Keypair } from "@solana/web3.js";
+import { Connection, Keypair, PublicKey } from "@solana/web3.js";
 import { Turnkey } from "@turnkey/sdk-server";
 import { TurnkeySigner } from "@turnkey/solana";
 import {
@@ -183,8 +183,27 @@ function macMatches(presented: string | undefined, expected: string): boolean {
  * A read that throws is a fault, not an absence: answering "ok" because the
  * store is unreachable would be the same mistake one layer along.
  */
+const rpc = (): Connection =>
+  new Connection(process.env.SOLANA_RPC_URL ?? "https://api.devnet.solana.com", "confirmed");
+
 let healthCache: { at: number; value: KeeperHealth } | null = null;
 const HEALTH_CACHE_MS = 15_000;
+
+/**
+ * What the oracle fee payer holds, or null if it could not be read.
+ *
+ * Null rather than zero on failure, because an unreadable balance is not an
+ * empty one and must not be reported as a fault. See the floors in
+ * `keeper-health.ts` for why this is read at all.
+ */
+async function feePayerLamports(address: string | undefined): Promise<number | null> {
+  if (!address) return null;
+  try {
+    return await rpc().getBalance(new PublicKey(address), "confirmed");
+  } catch {
+    return null;
+  }
+}
 
 async function healthNow(registry: Registry): Promise<KeeperHealth> {
   const now = Date.now();
@@ -194,18 +213,23 @@ async function healthNow(registry: Registry): Promise<KeeperHealth> {
     // chain for whether any market is refusing positions. Neither implies the
     // other, and the second is the one that was missing.
     const stale = await lossStaleMarkets(
-      new Connection(process.env.SOLANA_RPC_URL ?? "https://api.devnet.solana.com", "confirmed"),
+      rpc(),
       registry.markets.map((market) => ({
         id: market.id,
         market: market.market,
         assetIndex: market.assetIndex,
       })),
     );
+    // Read from the registry's public key, never a secret: this service holds
+    // liquidity authorities only, and the fee payer's key deliberately is not
+    // among them. A balance needs nothing more than the address.
+    const feePayer = await feePayerLamports(registry.oracleAuthority);
     const value = await keeperHealth(
       openStore(),
       registry.markets.map((market) => market.id),
       now,
       stale,
+      feePayer,
     );
     healthCache = { at: now, value };
     return value;
@@ -218,6 +242,7 @@ async function healthNow(registry: Registry): Promise<KeeperHealth> {
       warnings: [],
       lastTickAt: null,
       lastTickAgeSeconds: null,
+      feePayerLamports: null,
       lastPushAt: null,
       lastPushAgeSeconds: null,
       lastPushTx: null,
@@ -262,6 +287,11 @@ async function handle(
       keeper: {
         lastTickAt: health.lastTickAt,
         lastTickAgeSeconds: health.lastTickAgeSeconds,
+        // Reported in SOL as well as lamports: whoever reads this during an
+        // incident is deciding whether to fund it, not counting lamports.
+        feePayerLamports: health.feePayerLamports,
+        feePayerSol:
+          health.feePayerLamports === null ? null : health.feePayerLamports / 1_000_000_000,
         lastPushAt: health.lastPushAt,
         lastPushAgeSeconds: health.lastPushAgeSeconds,
         lastPushTx: health.lastPushTx,

@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  FEE_PAYER_PROBLEM_LAMPORTS,
+  FEE_PAYER_WARN_LAMPORTS,
   judgeKeeper,
   MAX_PUSH_AGE_MS,
   MAX_TICK_AGE_MS,
@@ -193,4 +195,51 @@ test("an explicit push that has aged out is still reported stale", () => {
   );
   assert.equal(health.ok, false);
   assert.ok(health.problems.some((p) => /no on-chain push/.test(p)));
+});
+
+/**
+ * The fee payer's floors.
+ *
+ * On 2026-12-06 at 00:10 UTC the oracle authority ran dry and on-chain pushes
+ * stopped for 2,287 minutes. `/health` said "no on-chain push for N minutes"
+ * throughout — true, and the symptom rather than the cause, so the monitor
+ * logged a day and a half of incident about the wrong thing. These floors make
+ * the balance say so itself, before it bites.
+ */
+
+test("a healthy balance is neither a problem nor a warning", () => {
+  const health = judgeKeeper([tick()], 1, NOW, [], null, 100_000_000);
+  assert.deepEqual(health.problems, []);
+  assert.deepEqual(health.warnings, []);
+  assert.equal(health.feePayerLamports, 100_000_000);
+  assert.equal(health.ok, true);
+});
+
+test("a balance that will run out warns without paging anybody", () => {
+  const health = judgeKeeper([tick()], 1, NOW, [], null, FEE_PAYER_WARN_LAMPORTS - 1);
+  assert.deepEqual(health.problems, []);
+  assert.equal(health.warnings.length, 1);
+  assert.match(health.warnings[0]!, /fee payer holds 0\.0200 SOL/);
+  assert.equal(health.ok, true, "a balance with days left is not an outage");
+});
+
+test("a balance about to fail its next pushes is a problem", () => {
+  const health = judgeKeeper([tick()], 1, NOW, [], null, FEE_PAYER_PROBLEM_LAMPORTS - 1);
+  assert.equal(health.ok, false);
+  assert.match(health.problems.join(" "), /pushes are about to fail/);
+});
+
+test("the floors are ordered, and the problem floor is above empty", () => {
+  assert.ok(
+    FEE_PAYER_PROBLEM_LAMPORTS < FEE_PAYER_WARN_LAMPORTS,
+    "the warning has to arrive before the problem or it conveys nothing",
+  );
+  assert.ok(FEE_PAYER_PROBLEM_LAMPORTS > 0, "a push that already failed is too late to report");
+});
+
+test("an unread balance is not reported as an empty one", () => {
+  const health = judgeKeeper([tick()], 1, NOW, [], null, null);
+  assert.equal(health.feePayerLamports, null);
+  assert.deepEqual(health.problems, []);
+  assert.deepEqual(health.warnings, []);
 });
