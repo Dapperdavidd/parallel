@@ -29,6 +29,12 @@ import type { MarketView } from "@/lib/live";
  *
  * `sample` survives only for the price itself, on a market the index has never
  * priced, where the alternative is a blank screen.
+ *
+ * An **absent** figure is not tagged `sample`. It was, and that put the word
+ * SAMPLE beside Mark, Basis and 24h change for the whole of the first read —
+ * on a market whose real numbers were already in flight, and whose values were
+ * showing an em dash at the time. The dash says there is no figure; the tag
+ * claimed there was an invented one.
  */
 
 /** Past this, "live" is not the right word for it. */
@@ -45,19 +51,24 @@ function Stat({
   value: string;
   color?: string;
   hint?: string;
-  kind?: "measured" | "sample" | "stale";
+  kind?: "measured" | "sample" | "stale" | "loading";
 }) {
   const suffix =
     kind === "sample"
       ? " · sample figure, not a measurement"
       : kind === "stale"
         ? " · the last figure we measured, not the current one"
-        : "";
+        : kind === "loading"
+          ? " · still reading the index"
+          : "";
   return (
     <div className={kind === "measured" ? "hstat" : `hstat is-${kind}`}>
       <span className="hstat-l" title={hint ? `${hint}${suffix}` : suffix.slice(3) || undefined}>
         {label}
-        {kind !== "measured" && <i className="hstat-tag">{kind}</i>}
+        {/* `loading` is a state, not a provenance: tagging a figure "sample"
+            while the first read is still in flight said the number had been
+            invented, when in fact there was no number yet. */}
+        {kind !== "measured" && kind !== "loading" && <i className="hstat-tag">{kind}</i>}
       </span>
       <b className="hstat-v mono" style={color ? { color } : undefined}>
         {value}
@@ -74,16 +85,68 @@ function ago(seconds: number): string {
   return `${Math.round(seconds / 86_400)}d ago`;
 }
 
+/**
+ * What the index itself is doing — which is not the same question as whether
+ * the engine will open a position.
+ *
+ * This pill used to take its colour from `market.paused`, which is
+ * `!acceptingPositions`, and its words from `market.live`. Those are two
+ * different facts about two different systems, and once the engine's
+ * settlement gate reached the board they came apart: a market measured 30
+ * seconds ago from 3 of 3 sources, whose engine was briefly behind its
+ * settlement clock, rendered a **red** pill reading "Index · 30s ago · 3/3
+ * sources". The colour said the price feed was down; the words said it was
+ * perfect; the truth was that the price feed was perfect and the *engine* was
+ * busy. A refresh a minute later, after the keeper caught up, turned it green
+ * without the index having changed at all.
+ *
+ * So the Index pill now answers only about the index, and refusal to open
+ * positions gets its own pill beside it. A paused market stays visibly paused
+ * — more legibly than before, because the reason gets its own words instead of
+ * recolouring a number it does not describe.
+ */
+export function indexState(
+  market: MarketView,
+  stale: boolean,
+): { tone: "live" | "stale" | "down" | "sample"; words: string } {
+  if (market.live) {
+    const age = market.ageSeconds === null ? "live" : ago(market.ageSeconds);
+    return {
+      tone: stale ? "stale" : "live",
+      words: `${age} · ${market.sourceCount}/${market.sourcesTried} sources`,
+    };
+  }
+  if (market.priceIsLastObserved && market.priceAgeSeconds !== null) {
+    return { tone: "down", words: `No current price · last seen ${ago(market.priceAgeSeconds)}` };
+  }
+  if (market.paused) return { tone: "down", words: "No price" };
+  return { tone: "sample", words: "No price yet" };
+}
+
 export function MarketStats({ market }: { market: MarketView }) {
   const stale = market.ageSeconds !== null && market.ageSeconds > STALE_AFTER_SECONDS;
   // A measured figure is only "measured" while the measurement is current.
   // A last-observed price is a real measurement, just not a current one —
   // which is exactly what the `stale` kind already says on the label.
-  const priceKind = market.priceIsSample
-    ? "sample"
-    : market.priceIsLastObserved || stale
-      ? "stale"
-      : "measured";
+  // While the first read is in flight there is no figure of any kind, and the
+  // sample in the mock file is not an answer to show in its place.
+  const priceKind = market.loading
+    ? "loading"
+    : market.priceIsSample
+      ? "sample"
+      : market.priceIsLastObserved || stale
+        ? "stale"
+        : "measured";
+  const index = indexState(market, stale);
+  /**
+   * An em dash while the first read is in flight.
+   *
+   * `overlay` keeps the mock file's price when the index has no answer yet, so
+   * these three figures would otherwise show a number from the day the mock
+   * was written — tagged, but still a price on a trading screen. There is no
+   * figure yet; the dash says so.
+   */
+  const dash = (value: string): string => (market.loading ? "—" : value);
 
   const change = market.live ? market.change24hPct : null;
   const up = (change ?? 0) >= 0;
@@ -93,27 +156,43 @@ export function MarketStats({ market }: { market: MarketView }) {
     <div className="hstats">
       {/* Where the data stands, before any number that depends on it. */}
       <div
-        className={`hstat hfresh is-${market.paused ? "down" : stale ? "stale" : market.live ? "live" : "sample"}`}
+        className={`hstat hfresh is-${market.loading ? "loading" : index.tone}`}
         title={
-          market.pausedBecause ??
-          (market.live
-            ? `Measured from ${market.sourceCount} of ${market.sourcesTried} sources, ` +
-              `of ${market.src.length} configured`
-            : "Sample data: the index has not priced this market yet")
+          market.loading
+            ? "Reading the index for this market."
+            : market.live
+              ? `Measured from ${market.sourceCount} of ${market.sourcesTried} sources, ` +
+                `of ${market.src.length} configured`
+              : (market.pausedBecause ??
+                "The index has not produced a price for this market yet.")
         }
       >
         <span className="hstat-l">Index</span>
         <b className="hstat-v">
           <span className="fresh-dot" />
-          {market.live
-            ? `${market.ageSeconds === null ? "live" : ago(market.ageSeconds)} · ${market.sourceCount}/${market.sourcesTried} sources`
-            : market.priceIsLastObserved && market.priceAgeSeconds !== null
-              ? `Paused · last seen ${ago(market.priceAgeSeconds)}`
-              : market.paused
-                ? "Paused · no price"
-                : "Sample data"}
+          {market.loading ? "Checking…" : index.words}
         </b>
       </div>
+
+      {/* Whether the engine will take a new position. Its own pill, because it
+          is its own fact: a market can be refusing positions on a perfectly
+          fresh price, and did. Closing is never refused, which is why the
+          words are about opening. */}
+      {!market.loading && market.paused && (
+        <div
+          className="hstat hfresh is-down"
+          title={
+            market.pausedBecause ??
+            "This market is not accepting new positions right now. Existing positions can still be closed."
+          }
+        >
+          <span className="hstat-l">New positions</span>
+          <b className="hstat-v">
+            <span className="fresh-dot" />
+            Paused
+          </b>
+        </div>
+      )}
 
       {/* Mark and index are different numbers, and the gap between them is
           where a fill actually lands. This row showed the index under both
@@ -130,11 +209,13 @@ export function MarketStats({ market }: { market: MarketView }) {
                   : ` It sits ${(market.basisBps / 100).toFixed(2)}% from the index.`
               }`
         }
-        kind={market.mark === null ? "sample" : stale ? "stale" : "measured"}
+        kind={
+          market.loading ? "loading" : market.mark === null ? "measured" : stale ? "stale" : "measured"
+        }
       />
       <Stat
         label={`Index · ${PROXY_SHORT}`}
-        value={fmt(market.px, market.dp)}
+        value={dash(fmt(market.px, market.dp))}
         hint={`Median of the street sources. The mark walks toward it. ${PROXY_SENTENCE}`}
         kind={priceKind}
       />
@@ -143,7 +224,7 @@ export function MarketStats({ market }: { market: MarketView }) {
         value={market.basisBps === null ? "—" : `${market.basisBps >= 0 ? "+" : ""}${(market.basisBps / 100).toFixed(2)}%`}
         color={market.basisBps === null ? undefined : "var(--ink2)"}
         hint="Mark against index. The keeper pushes a new price on a 0.1% move or every ten minutes, so this is how stale the engine's price is."
-        kind={market.basisBps === null ? "sample" : "measured"}
+        kind={market.loading ? "loading" : "measured"}
       />
       <Stat
         label="24h change"
@@ -154,17 +235,17 @@ export function MarketStats({ market }: { market: MarketView }) {
             ? "Needs a full day of measured prices. We do not estimate it."
             : "Measured against the index a day ago."
         }
-        kind={change === null ? "sample" : priceKind}
+        kind={change === null ? (market.loading ? "loading" : "measured") : priceKind}
       />
       <Stat
         label="Official"
-        value={fmt(market.off, market.dp)}
+        value={dash(fmt(market.off, market.dp))}
         hint="The official rate, for comparison. Never part of the median."
         kind={priceKind}
       />
       <Stat
         label="Street gap"
-        value={gap === null ? "—" : `${gap >= 0 ? "+" : ""}${gap.toFixed(1)}%`}
+        value={gap === null ? "—" : dash(`${gap >= 0 ? "+" : ""}${gap.toFixed(1)}%`)}
         color="var(--amb)"
         hint={
           "How far the street price sits above the official rate. A street USDT rate " +

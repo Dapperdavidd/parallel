@@ -200,6 +200,21 @@ export const GET = route(
       engineMarks(),
     ]);
 
+    /**
+     * When the chain read happened — not when this response finished.
+     *
+     * The mark's age decides whether a market may be called open, and it was
+     * being compared against a clock read after the two rounds of per-market
+     * store queries below. Those are fast in production and slow on a bad
+     * link, so the check was partly measuring this route's own duration: a
+     * slow database could age out a perfectly good chain read and report all
+     * thirteen markets as "the devnet market account is not readable", which
+     * is a statement about the chain and would have been false. The question
+     * is whether the mark came from a recent read, so it is asked at the
+     * moment the read returned.
+     */
+    const marksAt = Date.now();
+
     // Two small indexed lookups per market, rather than a day of ticks each.
     const days = await Promise.all(
       markets.map((m) =>
@@ -227,7 +242,7 @@ export const GET = route(
       // Two separate conditions, and both have to hold before this row may
       // claim a position can be opened: a chain read recent enough to trust,
       // and an engine that is not refusing new positions on this market.
-      const usable = markUsable(mark, now);
+      const usable = markUsable(mark, marksAt);
       const blocked = mark?.settlementBlocked === true;
       const basisBps =
         mark && t?.unitPriceUsd

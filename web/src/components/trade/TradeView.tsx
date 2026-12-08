@@ -67,13 +67,17 @@ export function TradeView({
 
   // The chart says what it is actually drawing — measured index, or the
   // published official rate standing in for the span before we existed.
+  // Starts as `loading`, not `sample`: before the chart has reported anything
+  // the caption read "Sample data" under a market whose real measurements were
+  // already in flight, which is a claim about the data rather than a state.
   const [source, setSource] = useState<ChartSource>({
-    mode: "sample",
+    mode: "loading",
     indexFrom: null,
     missingSpans: 0,
     through: null,
     behindSeconds: null,
     behindBuckets: null,
+    coverage: null,
   });
   // Only update when something actually changed: the chart reports on every
   // data pass, and a new object each time would re-render in a loop.
@@ -85,7 +89,10 @@ export function TradeView({
         prev.missingSpans === next.missingSpans &&
         prev.through === next.through &&
         prev.behindSeconds === next.behindSeconds &&
-        prev.behindBuckets === next.behindBuckets
+        prev.behindBuckets === next.behindBuckets &&
+        prev.coverage?.measured === next.coverage?.measured &&
+        prev.coverage?.possible === next.coverage?.possible &&
+        prev.coverage?.singleTick === next.coverage?.singleTick
           ? prev
           : next,
       ),
@@ -114,16 +121,53 @@ export function TradeView({
         })}`
       : null;
 
+  /**
+   * What the picture is, in one phrase.
+   *
+   * "Sample data" is reserved for an actual sample series and nothing else.
+   * The states — loading, failed, nothing measured — say what they are, so the
+   * caption can never imply the numbers on screen were invented when they are
+   * simply not there yet.
+   */
   const base =
     source.mode === "index"
       ? "Parallel street index · official rate dashed"
       : source.mode === "official-candles"
         ? "Official published rate · the street index is too young for this timeframe"
-      : source.mode === "official"
-        ? source.indexFrom
-          ? `Official rate history · street index from ${new Date(source.indexFrom).toLocaleDateString()}`
-          : "Official rate history · street index building"
-        : "Sample data";
+        : source.mode === "official"
+          ? source.indexFrom
+            ? `Official rate history · street index from ${new Date(source.indexFrom).toLocaleDateString()}`
+            : "Official rate history · street index building"
+          : source.mode === "loading"
+            ? "Loading measurements…"
+            : source.mode === "error"
+              ? "The chart could not be loaded"
+              : source.mode === "empty"
+                ? "No measurements at this timeframe yet"
+                : "Sample data";
+
+  /**
+   * What a sub-hour view can and cannot show, in its own measured numbers.
+   *
+   * The index writes about every two and a half minutes, so a one-minute chart
+   * is mostly empty and the bars it does have rest on a single measurement —
+   * no high, no low, no body. Saying that plainly is the difference between a
+   * sparse honest chart and one a reader takes for a dense one. The numbers
+   * come from the response, so they describe this market and this window
+   * rather than a general claim.
+   */
+  const coverageNote = (() => {
+    const c = source.coverage;
+    if (!c || source.mode !== "index" || c.measured === 0) return null;
+    const flat = Math.round((c.singleTick / c.measured) * 100);
+    const filled = Math.round((c.measured / c.possible) * 100);
+    if (filled >= 95 && flat < 25) return null;
+    return (
+      `${c.measured} of ${c.possible} ${tf} periods hold a measurement` +
+      (flat >= 25 ? ` · ${flat}% rest on one reading, so they have no high-low range` : "") +
+      " · unmeasured periods are absent, not carried forward"
+    );
+  })();
 
   // A link or a stored preference can name a market we do not have. Saying so
   // is the only honest option: the alternative renders another currency's
@@ -290,6 +334,7 @@ export function TradeView({
               {source.missingSpans > 0
                 ? ` · ${source.missingSpans} unmeasured time ${source.missingSpans === 1 ? "gap" : "gaps"}`
                 : null}
+              {coverageNote ? <span className="chart-coverage"> · {coverageNote}</span> : null}
             </span>
           </div>
 

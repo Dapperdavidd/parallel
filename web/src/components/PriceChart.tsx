@@ -11,7 +11,7 @@ import {
   type ISeriesApi,
   type UTCTimestamp,
 } from "lightweight-charts";
-import { candlesFor, fmt, type Candle, type Market } from "@/lib/mock";
+import { fmt, type Candle, type Market } from "@/lib/mock";
 import { ChartDrawings } from "@/components/trade/ChartDrawings";
 import { ChartTable, type ChartRow } from "@/components/trade/ChartTable";
 import { readScale } from "@/lib/chart-scale";
@@ -31,6 +31,8 @@ interface ChartFeed {
   officialCandles:
     | { openTs: string; open: number; high: number; low: number; close: number; days: number }[]
     | null;
+  /** Below an hour: how much of the window holds measurements. Null above. */
+  coverage: { measured: number; possible: number; singleTick: number } | null;
 }
 
 /**
@@ -43,7 +45,15 @@ const MIN_REAL_CANDLES = 8;
 
 /** What the chart is drawing, so the caption can say so without guessing. */
 export interface ChartSource {
-  mode: "index" | "official-candles" | "official" | "sample";
+  /**
+   * `loading`, `error` and `empty` are states, not sources, and they exist so
+   * the caption never has to stand in for one with the word "sample". The
+   * chart used to draw a generated series while its real request was in
+   * flight: for the two hundred milliseconds that lasted, invented prices sat
+   * under the selected market's name, captioned "Sample data". Changing market
+   * showed it again, and so did coming back to one.
+   */
+  mode: "index" | "official-candles" | "official" | "sample" | "loading" | "error" | "empty";
   indexFrom: string | null;
   /** Number of breaks where no measured index candle exists. */
   missingSpans: number;
@@ -65,10 +75,27 @@ export interface ChartSource {
    * current means for a candle series.
    */
   behindBuckets: number | null;
+  /**
+   * Below an hour, what the window actually holds: how many buckets carry a
+   * measurement out of how many the window spans, and how many bars rest on a
+   * single measurement and so have no high-low range. Null at an hour and
+   * above, where the keeper's rolled candles are the series.
+   */
+  coverage: { measured: number; possible: number; singleTick: number } | null;
 }
 
-/** PRD F6 asks for five timeframes. */
-export const TIMEFRAMES = ["1H", "4H", "1D", "1W", "1M"] as const;
+/**
+ * PRD F6 asks for five timeframes; the four below an hour were added on
+ * 2026-12-08 because a perps chart that cannot go under an hour is unusable
+ * for anything but looking at history.
+ *
+ * They are honest at different resolutions, and the difference is measured,
+ * not assumed. The index writes about every 152 seconds, so a 5m bucket holds
+ * two measurements and a 1m bucket holds one or none — 39% held one over six
+ * hours of three markets. The 1m view is therefore a series of single
+ * measurements with gaps, which the caption states outright.
+ */
+export const TIMEFRAMES = ["1m", "5m", "15m", "30m", "1H", "4H", "1D", "1W", "1M"] as const;
 export type Timeframe = (typeof TIMEFRAMES)[number];
 export interface ChartIndicators {
   ma20: boolean;
@@ -76,6 +103,10 @@ export interface ChartIndicators {
 }
 
 const STEP_SECONDS: Record<Timeframe, number> = {
+  "1m": 60,
+  "5m": 5 * 60,
+  "15m": 15 * 60,
+  "30m": 30 * 60,
   "1H": 3600,
   "4H": 4 * 3600,
   "1D": 24 * 3600,
@@ -107,6 +138,15 @@ const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.m
 
 /** The library's own floor; declared here because the arithmetic below needs it. */
 const MIN_BAR_SPACING = 0.5;
+
+/**
+ * How often an open chart re-reads `/api/candles`.
+ *
+ * The market header already polls every 30 seconds, but the chart used to
+ * fetch only when the market or the timeframe changed — so a chart left open
+ * showed the bar it loaded with while the price above it moved.
+ */
+const CHART_POLL_MS = 25_000;
 
 const simpleMovingAverage = (data: Candle[], period: number) =>
   data.flatMap((point, index) => {
@@ -181,6 +221,46 @@ function transformView(
 
   if (spacing !== s) ts.applyOptions({ barSpacing: spacing });
   ts.scrollToPosition(offset, false);
+}
+
+/**
+ * Open on a recent window, not on all of history.
+ *
+ * `fitContent()` fits every bar in the series into the pane, which is the
+ * wrong opening shot for a price chart: a market with a thousand recorded
+ * buckets drew them a pixel apart, so the candles had no bodies and the most
+ * recent move — the only part anyone opens a chart to see — was a smudge at
+ * the right edge. A terminal opens on roughly the last hundred bars at a
+ * spacing you can read, and leaves a little room to the right of the last one
+ * so the live bar is not jammed against the axis.
+ *
+ * The target is narrower on a phone because the same hundred bars across 390
+ * pixels is the same smudge. Below the floor spacing we show fewer bars rather
+ * than thinner ones.
+ */
+const RIGHT_BARS = 6;
+const TARGET_BARS_WIDE = 110;
+const TARGET_BARS_NARROW = 48;
+const MIN_READABLE_SPACING = 3.5;
+const MAX_OPENING_SPACING = 14;
+
+function frameRecent(chart: IChartApi, barCount: number): void {
+  const ts = chart.timeScale();
+  const width = ts.width();
+  // Before the pane has a width there is nothing to compute from; the library's
+  // own fit is a better placeholder than an arbitrary spacing.
+  if (!(width > 0) || barCount <= 0) {
+    ts.fitContent();
+    return;
+  }
+  const target = Math.min(barCount, width < 520 ? TARGET_BARS_NARROW : TARGET_BARS_WIDE);
+  const spacing = clamp(
+    width / (target + RIGHT_BARS),
+    MIN_READABLE_SPACING,
+    MAX_OPENING_SPACING,
+  );
+  ts.applyOptions({ barSpacing: spacing, rightOffset: RIGHT_BARS });
+  ts.scrollToRealTime();
 }
 
 /**
@@ -326,6 +406,17 @@ export function PriceChart({
       priceLineVisible: false,
       lastValueVisible: false,
       crosshairMarkerVisible: false,
+      /**
+       * The official rate must not decide the price scale.
+       *
+       * It sits wherever the street gap puts it — 8% below the index on the
+       * naira — and it is flat. Letting it into the autoscale stretched the
+       * range to cover both, so a day's actual movement was drawn inside a
+       * fifth of the pane and every candle came out as a dash. The candles
+       * are the subject of the chart; the dashed line is context, and is
+       * simply off-pane when the gap is wider than the view.
+       */
+      autoscaleInfoProvider: () => null,
     });
 
     ma20Ref.current = chart.addLineSeries({
@@ -399,7 +490,9 @@ export function PriceChart({
     // Double-click anywhere on the chart frames the whole series again. The
     // library only does this on the axes, and once zoom survives a refresh the
     // viewer needs an obvious way back out.
-    const reset = (): void => chart.timeScale().fitContent();
+    // Double-click resets to the window the chart opened on, which is what the
+    // zoom control does and what "reset" means to anyone using it.
+    const reset = (): void => frameRecent(chart, barCountRef.current);
     host.addEventListener("dblclick", reset);
 
     return () => {
@@ -418,28 +511,93 @@ export function PriceChart({
     };
   }, []);
 
-  // Real index history, when there is any.
-  const [feed, setFeed] = useState<ChartFeed | null>(null);
-  useEffect(() => {
-    let cancelled = false;
-    void (async () => {
+  /**
+   * The real series, and what state the request for it is in.
+   *
+   * Keyed by `market|timeframe`, and the key is checked on arrival, so a slow
+   * response for the market you just left cannot land on the one you are
+   * looking at. There is no sample fallback: a market we have not loaded yet
+   * shows that it is loading, and a market whose request failed says so with a
+   * way to try again. Drawing a generated series under a real market's name is
+   * not a graceful degradation, it is a wrong price.
+   */
+  const key = `${market.c}|${timeframe}`;
+  const [state, setState] = useState<
+    | { status: "loading"; key: string }
+    | { status: "ready"; key: string; feed: ChartFeed }
+    | { status: "error"; key: string; message: string }
+  >({ status: "loading", key });
+
+  const keyRef = useRef(key);
+  keyRef.current = key;
+
+  const load = useCallback(
+    async (forKey: string, silent: boolean): Promise<void> => {
+      const [code, tf] = forKey.split("|") as [string, string];
       try {
         const res = await fetch(
-          `/api/candles?market=${encodeURIComponent(`USD/${market.c}`)}&tf=${timeframe}`,
+          `/api/candles?market=${encodeURIComponent(`USD/${code}`)}&tf=${tf}`,
           { cache: "no-store" },
         );
-        if (!res.ok) return;
+        if (!res.ok) throw new Error(`the chart service answered ${res.status}`);
         const body = (await res.json()) as ChartFeed;
-        if (!cancelled) setFeed(body);
-      } catch {
-        // Leave `feed` null: the chart falls back to the sample series rather
-        // than showing nothing.
+        // Arrived for a market or timeframe that is no longer on screen.
+        if (keyRef.current !== forKey) return;
+        setState({ status: "ready", key: forKey, feed: body });
+      } catch (error) {
+        if (keyRef.current !== forKey) return;
+        // A failed poll must not throw away a series already on screen: the
+        // last real measurements are better than an empty pane, and the
+        // caption carries the warning instead.
+        if (silent) return;
+        setState({
+          status: "error",
+          key: forKey,
+          message: error instanceof Error ? error.message : "the chart could not be loaded",
+        });
       }
-    })();
-    return () => {
-      cancelled = true;
+    },
+    [],
+  );
+
+  // The dataset for a new market or timeframe. Flipping to `loading` first is
+  // what stops the previous market's candles being shown under this one's name.
+  useEffect(() => {
+    setState({ status: "loading", key });
+    void load(key, false);
+  }, [key, load]);
+
+  /**
+   * Keep the open chart current.
+   *
+   * The index writes about every 152 seconds, so a poll every 25 covers it
+   * several times over without being a load on anything. A hidden tab is not
+   * polled at all — it is not being read, and a phone browser throttles the
+   * timer anyway — and returning to the tab refreshes immediately rather than
+   * waiting out the rest of an interval, which is the difference between a
+   * chart that is live and one that was live when you left.
+   *
+   * This does not re-frame the view: the fit key below changes only with the
+   * market, the timeframe or what is being drawn, so a poll leaves the
+   * viewer's zoom and scroll exactly where they put it.
+   */
+  useEffect(() => {
+    const tick = (): void => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      void load(keyRef.current, true);
     };
-  }, [market.c, timeframe]);
+    const timer = window.setInterval(tick, CHART_POLL_MS);
+    const onVisible = (): void => {
+      if (!document.hidden) tick();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [load]);
+
+  const feed = state.status === "ready" ? state.feed : null;
 
   // Feed it data whenever the market, timeframe or the viewer's trades change.
   useEffect(() => {
@@ -450,6 +608,47 @@ export function PriceChart({
     const chart = chartRef.current;
     if (!candles || !official || !ma20 || !ema50 || !chart) return;
 
+    /**
+     * Nothing to draw yet, so draw nothing.
+     *
+     * The series is emptied rather than left alone, because what is in it
+     * belongs to the market we were looking at a moment ago. An empty pane
+     * under a "Loading" state is honest; the previous market's candles under
+     * this market's name are not. A silent poll never reaches here — it keeps
+     * the last good feed and only replaces it on success.
+     */
+    if (state.status !== "ready") {
+      candles.setData([]);
+      official.setData([]);
+      ma20.setData([]);
+      ema50.setData([]);
+      candles.setMarkers([]);
+      if (indexLineRef.current) {
+        candles.removePriceLine(indexLineRef.current);
+        indexLineRef.current = null;
+      }
+      if (markLineRef.current) {
+        candles.removePriceLine(markLineRef.current);
+        markLineRef.current = null;
+      }
+      barCountRef.current = 0;
+      setRows([]);
+      setBarTimes((prev) => (prev.length === 0 ? prev : []));
+      // Re-frame once real data lands, whatever the viewer had done to an
+      // empty pane.
+      fittedRef.current = "";
+      onSource?.({
+        mode: state.status,
+        indexFrom: null,
+        missingSpans: 0,
+        through: null,
+        behindSeconds: null,
+        behindBuckets: null,
+        coverage: null,
+      });
+      return;
+    }
+
     const real = feed?.candles ?? [];
     const officialPts = feed?.officialHistory ?? [];
 
@@ -459,7 +658,7 @@ export function PriceChart({
     });
 
     let data: Candle[];
-    let mode: "index" | "official-candles" | "official" | "sample";
+    let mode: ChartSource["mode"];
     let backfill: { time: number; value: number }[] = [];
 
     if (real.length >= MIN_REAL_CANDLES) {
@@ -523,8 +722,32 @@ export function PriceChart({
       data = real.map(toCandle);
       mode = "official";
     } else {
-      data = candlesFor(market, 120, STEP_SECONDS[timeframe]);
-      mode = "sample";
+      // The response arrived and holds nothing: no measured candles, no
+      // official history. That is a market with no price yet, and the only
+      // honest drawing of it is none.
+      data = [];
+      mode = "empty";
+    }
+
+    if (data.length === 0) {
+      candles.setData([]);
+      official.setData([]);
+      ma20.setData([]);
+      ema50.setData([]);
+      candles.setMarkers([]);
+      barCountRef.current = 0;
+      setRows([]);
+      setBarTimes((prev) => (prev.length === 0 ? prev : []));
+      onSource?.({
+        mode,
+        indexFrom: null,
+        missingSpans: 0,
+        through: null,
+        behindSeconds: null,
+        behindBuckets: null,
+        coverage: feed?.coverage ?? null,
+      });
+      return;
     }
 
     const step = STEP_SECONDS[timeframe];
@@ -547,6 +770,7 @@ export function PriceChart({
       behindSeconds,
       behindBuckets:
         behindSeconds === null ? null : Math.floor(behindSeconds / STEP_SECONDS[timeframe]),
+      coverage: feed?.coverage ?? null,
     });
     candles.setData(
       data.map((c) => ({
@@ -677,21 +901,44 @@ export function PriceChart({
     // the feed is still in flight, and keying on market and timeframe alone
     // meant the frame stayed fitted to the sample — the real candles then
     // landed in a corner of an empty pane at the default bar spacing.
-    const key = `${market.c}|${timeframe}|${mode}`;
-    if (fittedRef.current !== key) {
-      chart.timeScale().fitContent();
-      fittedRef.current = key;
+    const fitKey = `${market.c}|${timeframe}|${mode}`;
+    if (fittedRef.current !== fitKey) {
+      frameRecent(chart, data.length);
+      fittedRef.current = fitKey;
     }
     // `showFills` and `showOfficial` belong here: without them, turning an
     // overlay off waited for the next data pass to take effect, which looks
     // like a switch that does not work.
-  }, [market, timeframe, trades, feed, indicators, showFills, showOfficial, onSource, markQuote]);
+  }, [
+    market,
+    timeframe,
+    trades,
+    state,
+    feed,
+    indicators,
+    showFills,
+    showOfficial,
+    onSource,
+    markQuote,
+  ]);
 
   const zoom = useCallback((factor: number) => {
     const chart = chartRef.current;
     if (chart) transformView(chart, { factor, barCount: barCountRef.current });
   }, []);
   const fit = useCallback(() => chartRef.current?.timeScale().fitContent(), []);
+  /**
+   * Back to the window the chart opened on.
+   *
+   * The obvious reset has to put the view back where it started, and the start
+   * is no longer "all of history" — fitting everything is still available, on
+   * its own control, because on a long series it is a different and useful
+   * answer.
+   */
+  const reframe = useCallback(() => {
+    const chart = chartRef.current;
+    if (chart) frameRecent(chart, barCountRef.current);
+  }, []);
 
   /**
    * The chart, from a keyboard.
@@ -733,6 +980,9 @@ export function PriceChart({
           zoom(1.35);
           break;
         case "Home":
+          handled();
+          reframe();
+          break;
         case "End":
           handled();
           fit();
@@ -746,7 +996,7 @@ export function PriceChart({
           break;
       }
     },
-    [zoom, fit],
+    [zoom, fit, reframe],
   );
 
   // What the picture says, for anyone who cannot see it. Read off the same
@@ -780,6 +1030,43 @@ export function PriceChart({
         onKeyDown={onKeyDown}
       />
 
+      {/* What the pane is doing when it is not showing candles. Announced,
+          because a sighted reader sees the empty pane and a screen-reader
+          user would otherwise hear the old summary. */}
+      {(state.status !== "ready" || rows.length === 0) && (
+        <div className="chart-state" role="status" aria-live="polite">
+          {state.status === "loading" ? (
+            <span className="chart-state-wait">
+              <span className="chart-state-dot" />
+              Loading USD/{market.c} · {timeframe}
+            </span>
+          ) : state.status === "error" ? (
+            <>
+              <b>The chart could not be loaded</b>
+              <span className="chart-state-why">{state.message}</span>
+              <button
+                type="button"
+                className="closebtn"
+                onClick={() => {
+                  setState({ status: "loading", key });
+                  void load(key, false);
+                }}
+              >
+                Try again
+              </button>
+            </>
+          ) : (
+            <>
+              <b>No measurements yet</b>
+              <span className="chart-state-why">
+                The index has not priced USD/{market.c} at this timeframe. Nothing is drawn
+                rather than a placeholder series.
+              </span>
+            </>
+          )}
+        </div>
+      )}
+
       {api && (
         <ChartDrawings
           chart={api.chart}
@@ -801,11 +1088,19 @@ export function PriceChart({
         </button>
         <button
           type="button"
-          onClick={fit}
-          title="Fit the whole series (or double-click the chart)"
-          aria-label="Fit the whole series"
+          onClick={reframe}
+          title="Back to the recent window (or double-click the chart)"
+          aria-label="Reset the view to the recent window"
         >
           ⤢
+        </button>
+        <button
+          type="button"
+          onClick={fit}
+          title="Fit the whole recorded series"
+          aria-label="Fit the whole recorded series"
+        >
+          ⇤⇥
         </button>
       </div>
 
@@ -820,7 +1115,7 @@ export function PriceChart({
         </button>
         <span className="chart-keys">
           With the chart focused: <kbd>←</kbd> <kbd>→</kbd> pan · <kbd>+</kbd> <kbd>−</kbd> zoom ·{" "}
-          <kbd>Home</kbd> fit · <kbd>T</kbd> table
+          <kbd>Home</kbd> recent · <kbd>End</kbd> all · <kbd>T</kbd> table
         </span>
       </div>
 

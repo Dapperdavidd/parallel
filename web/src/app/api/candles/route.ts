@@ -18,15 +18,45 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
-const TIMEFRAMES = ["1H", "4H", "1D", "1W", "1M"] as const;
+const TIMEFRAMES = ["1m", "5m", "15m", "30m", "1H", "4H", "1D", "1W", "1M"] as const;
 
 /** Same boundaries the keeper rolls index candles on, so the axes line up. */
 const TIMEFRAME_MINUTES: Record<string, number> = {
+  "1m": 1,
+  "5m": 5,
+  "15m": 15,
+  "30m": 30,
   "1H": 60,
   "4H": 4 * 60,
   "1D": 24 * 60,
   "1W": 7 * 24 * 60,
   "1M": 30 * 24 * 60,
+};
+
+/**
+ * The keeper rolls 1H and longer. Below that there is nothing stored, so the
+ * candles are built here out of the recorded ticks themselves.
+ *
+ * The window per timeframe is chosen from the measured cadence. The index
+ * writes about every 152 seconds (p10 149, p90 157, over six hours of three
+ * markets on 2026-12-08), so:
+ *
+ *   - a **1-minute** bucket holds one measurement or none. Measured over six
+ *     hours, 39% of minutes held one. So a 1m bar is a single measurement with
+ *     no range — open, high, low and close are the same number — and the
+ *     minutes between are genuinely absent, not flat. The series says so
+ *     rather than carrying a price forward, and the chart labels it.
+ *   - **5m and up** hold two or more, so they have a real body. Every 5m,
+ *     15m and 30m bucket in that sample held at least one measurement.
+ *
+ * The windows are sized to give a usable number of bars without asking the
+ * store for days of ticks to draw a minute chart.
+ */
+const SUB_HOUR_WINDOW_MS: Record<string, number> = {
+  "1m": 4 * 60 * 60_000,
+  "5m": 12 * 60 * 60_000,
+  "15m": 30 * 60 * 60_000,
+  "30m": 48 * 60 * 60_000,
 };
 
 interface OfficialCandle {
@@ -98,11 +128,18 @@ export const GET = route("candles", { ceiling: CEILINGS.read, sameOrigin: false 
   const market = query(url, "market", text({ max: 16, pattern: /^USD\/[A-Z]{3}$/ }));
   const tf = query(url, "tf", withDefault(oneOf(TIMEFRAMES), "1H"));
 
-  const [rolled, ticks, official, markets] = await Promise.all([
-    candles(market, tf, 300),
+  const minutes = TIMEFRAME_MINUTES[tf]!;
+  const subHourWindow = SUB_HOUR_WINDOW_MS[tf];
+
+  const [rolled, ticks, official, markets, windowTicks] = await Promise.all([
+    // Nothing is rolled below an hour, so do not ask for it.
+    subHourWindow ? Promise.resolve([]) : candles(market, tf, 300),
     recentTicks(market, 300),
     officialHistory(market),
     listMarkets(),
+    subHourWindow
+      ? priceTicksSince(market, new Date(Date.now() - subHourWindow).toISOString())
+      : Promise.resolve([]),
   ]);
 
   // A slow or interrupted roll can leave stored candles days behind while
@@ -113,11 +150,35 @@ export const GET = route("candles", { ceiling: CEILINGS.read, sameOrigin: false 
   const newestTick = ticks.at(-1)?.ts;
   const missingRoll =
     newestRolled && newestTick &&
-    Math.floor(Date.parse(newestTick) / (TIMEFRAME_MINUTES[tf] * 60_000)) >
-      Math.floor(Date.parse(newestRolled) / (TIMEFRAME_MINUTES[tf] * 60_000));
-  const completed = missingRoll
-    ? mergeRecordedCandles(rolled, await priceTicksSince(market, newestRolled), TIMEFRAME_MINUTES[tf])
-    : rolled;
+    Math.floor(Date.parse(newestTick) / (minutes * 60_000)) >
+      Math.floor(Date.parse(newestRolled) / (minutes * 60_000));
+  const completed = subHourWindow
+    ? // Built entirely from measurements. `mergeRecordedCandles` emits a bucket
+      // only where a measurement landed in it, so an unmeasured minute is
+      // absent from the series rather than drawn as a flat bar at the last
+      // price. That is the whole reason this goes through the same helper the
+      // delayed-roll repair uses.
+      mergeRecordedCandles([], windowTicks, minutes)
+    : missingRoll
+      ? mergeRecordedCandles(rolled, await priceTicksSince(market, newestRolled), minutes)
+      : rolled;
+
+  /**
+   * How much of the window actually holds measurements.
+   *
+   * A minute chart of a series measured every 152 seconds is mostly absence,
+   * and the caption has to be able to say so with real numbers rather than an
+   * adjective. `possible` counts the buckets the window spans; `measured`
+   * counts the ones a measurement landed in; `singleTick` counts the bars that
+   * hold exactly one, which are the ones with no high-low range at all.
+   */
+  const coverage = subHourWindow
+    ? {
+        measured: completed.length,
+        possible: Math.max(1, Math.round(subHourWindow / (minutes * 60_000))),
+        singleTick: completed.filter((c) => c.high === c.low).length,
+      }
+    : null;
 
   // The engine is told a USD price per contract; the UI always shows the
   // familiar quote (₦1,447 per $1). They are reciprocals scaled by the
@@ -157,7 +218,19 @@ export const GET = route("candles", { ceiling: CEILINGS.read, sameOrigin: false 
       ),
       /** When the newest point in this series was measured. */
       at: ticks.length > 0 ? ticks[ticks.length - 1]!.ts : null,
+      /** Null above an hour, where the keeper's own rolls are the series. */
+      coverage,
     },
-    { "Cache-Control": "public, max-age=10, stale-while-revalidate=110" },
+    /**
+     * The chart polls this while it is open, so a cached body is a chart that
+     * has stopped updating.
+     *
+     * It used to allow `stale-while-revalidate=110`, which let an intermediary
+     * answer with a body up to two minutes old — about one whole measurement
+     * interval — so a chart polling every twenty seconds could show the same
+     * last bar for minutes and look frozen. Five seconds of sharing still
+     * collapses a burst of clients onto one read without that.
+     */
+    { "Cache-Control": "public, max-age=5, stale-while-revalidate=5" },
   );
 });
