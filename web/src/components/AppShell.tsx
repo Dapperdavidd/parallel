@@ -12,8 +12,7 @@ import { fmt } from "@/lib/mock";
 
 const TABS = [
   ["trade", "Trade"],
-  ["markets", "Markets"],
-  ["hedge", "Protect"],
+  ["edge", "Edge"],
   ["portfolio", "Portfolio"],
 ] as const;
 

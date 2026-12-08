@@ -326,6 +326,24 @@ export function PriceChart({
   /** The same candles the chart drew, for the table alternative below it. */
   const [rows, setRows] = useState<ChartRow[]>([]);
   const [asTable, setAsTable] = useState(false);
+  const [upColor, setUpColor] = useState("#2EBD85");
+  const [downColor, setDownColor] = useState("#E5484D");
+
+  useEffect(() => {
+    try {
+      const up = window.localStorage.getItem("parallel-chart-up");
+      const down = window.localStorage.getItem("parallel-chart-down");
+      if (up && /^#[0-9a-f]{6}$/i.test(up)) setUpColor(up);
+      if (down && /^#[0-9a-f]{6}$/i.test(down)) setDownColor(down);
+    } catch { /* Browser storage is optional. */ }
+  }, []);
+
+  useEffect(() => {
+    candleRef.current?.applyOptions({
+      upColor, borderUpColor: upColor, wickUpColor: upColor,
+      downColor, borderDownColor: downColor, wickDownColor: downColor,
+    });
+  }, [upColor, downColor]);
 
   // Create once.
   useEffect(() => {
@@ -1047,7 +1065,19 @@ export function PriceChart({
         tabIndex={0}
         aria-label={summary}
         onKeyDown={onKeyDown}
+        onPointerDown={() => hostRef.current?.focus({ preventScroll: true })}
       />
+
+      {state.status === "ready" && rows.length > 0 && (() => {
+        const bar = rows[rows.length - 1]!;
+        return <div className="chart-ohlc" aria-hidden="true">
+          <span>USD/{market.c} · {timeframe} · STREET INDEX</span>
+          <span>O <b>{fmt(bar.open, market.dp)}</b></span>
+          <span>H <b>{fmt(bar.high, market.dp)}</b></span>
+          <span>L <b>{fmt(bar.low, market.dp)}</b></span>
+          <span>C <b style={{ color: bar.close >= bar.open ? upColor : downColor }}>{fmt(bar.close, market.dp)}</b></span>
+        </div>;
+      })()}
 
       {/* What the pane is doing when it is not showing candles. Announced,
           because a sighted reader sees the empty pane and a screen-reader
@@ -1132,8 +1162,13 @@ export function PriceChart({
         >
           {asTable ? "Hide the figures" : "View as a table"}
         </button>
+        <details className="chart-colors">
+          <summary>Candle colors</summary>
+          <label>Up <input type="color" aria-label="Up candle color" value={upColor} onChange={(event) => { setUpColor(event.target.value); try { window.localStorage.setItem("parallel-chart-up", event.target.value); } catch { /* Optional. */ } }} /></label>
+          <label>Down <input type="color" aria-label="Down candle color" value={downColor} onChange={(event) => { setDownColor(event.target.value); try { window.localStorage.setItem("parallel-chart-down", event.target.value); } catch { /* Optional. */ } }} /></label>
+        </details>
         <span className="chart-keys">
-          With the chart focused: <kbd>←</kbd> <kbd>→</kbd> pan · <kbd>+</kbd> <kbd>−</kbd> zoom ·{" "}
+          Click the chart or Tab to it: <kbd>←</kbd> <kbd>→</kbd> pan · <kbd>+</kbd> <kbd>−</kbd> zoom ·{" "}
           <kbd>Home</kbd> recent · <kbd>End</kbd> all · <kbd>T</kbd> table
         </span>
       </div>

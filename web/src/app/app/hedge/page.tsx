@@ -53,7 +53,7 @@ function defaultDate(): string {
 const daysUntil = (date: string): number =>
   Math.max(0, Math.round((new Date(`${date}T00:00:00Z`).getTime() - Date.now()) / 86_400_000));
 
-export default function HedgePage() {
+export default function HedgePage({ embedded = false }: { embedded?: boolean }) {
   const { signedIn, signIn, walletAddress, proveWallet } = useDemo();
   const { hedge } = usePercolatorTrade();
   const toast = useToast();
@@ -246,9 +246,15 @@ export default function HedgePage() {
   return (
     <div className="page hedge-page" style={{ maxWidth: 820 }}>
       <span style={{ fontSize: 12, letterSpacing: ".1em", color: "var(--amb)" }}>PROTECT</span>
-      <h1 style={{ fontSize: 36, letterSpacing: "-.035em", margin: "10px 0 8px" }}>
-        Protect what your money is worth.
-      </h1>
+      {embedded ? (
+        <h2 style={{ fontSize: 36, letterSpacing: "-.035em", margin: "10px 0 8px" }}>
+          Protect what your money is worth.
+        </h2>
+      ) : (
+        <h1 style={{ fontSize: 36, letterSpacing: "-.035em", margin: "10px 0 8px" }}>
+          Protect what your money is worth.
+        </h1>
+      )}
       <p style={{ margin: "0 0 16px", color: "var(--ink2)", fontSize: 16, lineHeight: 1.6 }}>
         Tell us what you hold and when you need it, and we size one position that gains roughly
         what your savings lose if your currency falls. No bank required.

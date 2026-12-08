@@ -230,6 +230,8 @@ export function ChartDrawings({
    * 860px, where there is room for them and no reason to hide them.
    */
   const [toolsOpen, setToolsOpen] = useState(false);
+  const [toolPosition, setToolPosition] = useState({ x: 8, y: 8 });
+  const toolDrag = useRef<{ x: number; y: number; left: number; top: number } | null>(null);
 
   // The frame loop and the DOM listeners read the live values from refs, so
   // neither has to be rebuilt when any of them changes.
@@ -678,7 +680,47 @@ export function ChartDrawings({
         className={toolsOpen ? "chart-tools is-open" : "chart-tools"}
         role="toolbar"
         aria-label="Chart drawing tools"
+        style={{ "--tool-left": `${toolPosition.x}px`, "--tool-top": `${toolPosition.y}px` } as React.CSSProperties}
       >
+        <button
+          type="button"
+          className="chart-tools-drag"
+          aria-label="Move drawing toolbar"
+          title="Drag to move drawing tools"
+          onPointerDown={(event) => {
+            toolDrag.current = { x: event.clientX, y: event.clientY, left: toolPosition.x, top: toolPosition.y };
+            event.currentTarget.setPointerCapture(event.pointerId);
+          }}
+          onPointerMove={(event) => {
+            const start = toolDrag.current;
+            if (!start) return;
+            const frame = wrap.current;
+            const toolbar = event.currentTarget.parentElement;
+            if (!frame || !toolbar) return;
+            setToolPosition({
+              x: Math.max(4, Math.min(frame.clientWidth - toolbar.offsetWidth - 4, start.left + event.clientX - start.x)),
+              y: Math.max(4, Math.min(frame.clientHeight - toolbar.offsetHeight - 44, start.top + event.clientY - start.y)),
+            });
+          }}
+          onPointerUp={() => { toolDrag.current = null; }}
+          onPointerCancel={() => { toolDrag.current = null; }}
+          onKeyDown={(event) => {
+            const delta = event.shiftKey ? 30 : 10;
+            const move = {
+              ArrowLeft: [-delta, 0], ArrowRight: [delta, 0],
+              ArrowUp: [0, -delta], ArrowDown: [0, delta],
+            }[event.key];
+            if (!move) return;
+            event.preventDefault();
+            const frame = wrap.current;
+            const toolbar = event.currentTarget.parentElement;
+            if (!frame || !toolbar) return;
+            setToolPosition((position) => ({
+              x: Math.max(4, Math.min(frame.clientWidth - toolbar.offsetWidth - 4, position.x + move[0]!)),
+              y: Math.max(4, Math.min(frame.clientHeight - toolbar.offsetHeight - 44, position.y + move[1]!)),
+            }));
+          }}
+        >⋮⋮</button>
         {/* The handle. Hidden above 860px, where the tools are always out. */}
         <button
           type="button"

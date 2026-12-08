@@ -32,6 +32,7 @@ const PAGES = [
   "/vaults",
   "/signin",
   "/app/markets",
+  "/app/edge",
   "/app/trade?m=NGN",
   "/app/portfolio",
   "/app/hedge",

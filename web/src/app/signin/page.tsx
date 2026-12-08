@@ -20,7 +20,7 @@ export default function SignInPage() {
   useEffect(() => {
     if (ready && signedIn) {
       const next = new URLSearchParams(window.location.search).get("next");
-      router.replace(next && /^\/app\/(trade|markets|hedge|portfolio)$/.test(next) ? next : "/app/trade");
+      router.replace(next && /^\/app\/(trade|markets|hedge|edge|portfolio)$/.test(next) ? next : "/app/trade");
     }
   }, [ready, signedIn, router]);
 
@@ -55,7 +55,7 @@ export default function SignInPage() {
 
       <div className="auth-side">
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-          <span style={{ fontSize: 14, color: "var(--ink3)" }}>Devnet beta</span>
+          <Brand href="/" size={18} markSize={24} />
           <Link
             href="/"
             style={{
@@ -72,11 +72,11 @@ export default function SignInPage() {
 
         <div className="auth-card">
               <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                <h1>Sign in or sign up</h1>
+                <span className="eyebrow">DEVNET BETA · WELCOME TO PARALLEL</span>
+                <h1>Trade the real rate.</h1>
                 <p>
-                  Continue with Google. Parallel creates your devnet Solana wallet in the background
-                  if you are new here. Already have an email-based Parallel wallet? Sign in with
-                  email first, then link Google from Portfolio → Account to keep that wallet.
+                  Sign in with Google and your devnet wallet opens in the background. Already used
+                  email with Parallel? Sign in that way first to keep the same wallet.
                 </p>
               </div>
               <div

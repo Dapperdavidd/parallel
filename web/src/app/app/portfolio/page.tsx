@@ -163,7 +163,7 @@ export default function PortfolioPage() {
     [close, reload, toast],
   );
 
-  if (!ready) return null;
+  if (!ready) return <div className="page portfolio-loading" role="status" aria-live="polite"><span className="eyebrow">PORTFOLIO</span><h1>Opening your portfolio…</h1><div className="portfolio-loading-line" /><div className="portfolio-loading-line short" /></div>;
 
   if (!signedIn) {
     return (
@@ -179,10 +179,37 @@ export default function PortfolioPage() {
     );
   }
 
+  if (!snapshot && !readError) {
+    return <div className="page portfolio-loading" role="status" aria-live="polite">
+      <span className="eyebrow">PORTFOLIO · DEVNET</span>
+      <h1>Loading your portfolio…</h1>
+      <p>Reading your wallet balance, positions and verified trades.</p>
+      <div className="portfolio-loading-line" /><div className="portfolio-loading-line short" />
+    </div>;
+  }
+
+  if (!snapshot && readError) {
+    return <div className="page portfolio-loading" role="alert">
+      <span className="eyebrow">PORTFOLIO · DEVNET</span>
+      <h1>Your portfolio could not be loaded</h1>
+      <p>{readError}</p>
+      <button type="button" className="btn btn-ghost" onClick={refresh}>Try again</button>
+    </div>;
+  }
+
   return (
     <div className="page">
       {/* Balance leads, in the open — not boxed in with everything else. */}
       <section className="bal">
+        <div className="portfolio-identity">
+          <span className="portfolio-avatar" aria-hidden="true">{user?.slice(0, 1).toUpperCase() || "P"}</span>
+          <div className="portfolio-person">
+            <span className="eyebrow">YOUR PORTFOLIO · DEVNET</span>
+            <h1>{user || "Trader"}</h1>
+            <span className="mono">{walletAddress ? short(walletAddress) : "Connecting wallet…"}</span>
+          </div>
+          <a className="portfolio-address" href={walletAddress ? explorerAddress(walletAddress) : undefined} target="_blank" rel="noreferrer">View wallet ↗</a>
+        </div>
         <div className="bal-label">Total balance</div>
         <div className="bal-amount mono">
           {snapshot ? fmt(equity) : "—"} <span className="bal-unit">tUSDC</span>
@@ -239,8 +266,7 @@ export default function PortfolioPage() {
         </p>
 
         <div className="bal-wallet">
-          <span style={{ color: "var(--ink3)" }}>@{user}.parallel</span>
-          <span className="mono">{walletAddress ? short(walletAddress) : "—"}</span>
+          <span>Wallet and portfolio balances are shown above.</span>
           {copied && <span style={{ color: "var(--up)" }}>copied</span>}
         </div>
       </section>

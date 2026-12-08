@@ -1600,6 +1600,90 @@ body{font-family:var(--font-geist-sans),Geist,system-ui,sans-serif}
 
    The outer shadow is there because the outline alone disappears against the
    lighter panels; between them it reads on every surface in the app. */
+/* Final terminal pass: restrained midnight blue, with the trading surface
+   remaining readable in daylight and all market figures kept real. */
+.app{--bg:#080b10;--s1:#0d1119;--s2:#111824;--s3:#172132;
+  --ln:#1c2533;--ln2:#293548;--pri:#304b8e;--pri-t:#a9bceb;
+  background:var(--bg)}
+.app::before{background:radial-gradient(110% 65% at 50% -12%,rgba(36,57,106,.11),transparent 65%)}
+.app .atop,.app .thead{background:#090d14}
+.app .atabs a.on{background:#172132;color:#f5f7fb}
+.app .btn-pri,.app .act-primary{background:#304b8e}
+.app .btn-pri:hover,.app .act-primary:hover{background:#3b5aa5}
+.market-board-link{margin-left:auto;white-space:nowrap;font-size:12px;color:var(--ink2);
+  border:1px solid var(--ln2);border-radius:999px;padding:7px 11px}
+.market-board-link:hover{color:var(--ink);border-color:var(--pri-t)}
+.edge-callout{margin:8px 16px 12px;padding:13px 16px;border:1px solid #2c3b55;
+  border-radius:14px;background:linear-gradient(115deg,#101929,#0c111a);display:grid;gap:6px;
+  font-size:12.5px;line-height:1.45;color:var(--ink2)}
+.edge-callout-heading{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.edge-callout-heading a,.edge-callout>a{color:#b1c5ed}
+.edge-callout-heading a{display:inline-flex;align-items:center;min-height:30px}
+.edge-callout strong{font-size:15px;font-weight:500;color:var(--ink)}
+.edge-page{width:100%}
+.edge-intro{max-width:1200px;padding-bottom:30px}
+.edge-intro h1{font-size:clamp(28px,3.6vw,42px);letter-spacing:-.04em;max-width:21ch;margin:9px 0}
+.edge-intro>p{color:var(--ink2);font-size:14px;line-height:1.6;max-width:65ch;margin:0 0 24px}
+.edge-question-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:12px}
+.edge-question{padding:22px;border:1px solid #2c3b55;border-radius:18px;background:linear-gradient(125deg,#111a2a,#0c111a)}
+.edge-question-top{display:flex;justify-content:space-between;align-items:center;gap:10px;color:var(--amb);font:10px var(--mono);letter-spacing:.06em}
+.edge-question h2{font-size:20px;line-height:1.35;margin:18px 0 10px;max-width:36ch}
+.edge-question p{color:var(--ink2);font-size:13px;line-height:1.55;margin:0}
+.edge-question-actions{display:flex;align-items:center;flex-wrap:wrap;gap:15px;margin-top:20px}
+.edge-question-actions .btn{height:36px;padding:0 15px;font-size:12px}
+.edge-question-actions>a:not(.btn){display:inline-flex;align-items:center;min-height:30px;font-size:12px;color:#b1c5ed}
+.edge-divider{border-top:1px solid var(--ln)}
+.chart-ohlc{position:absolute;top:10px;left:50px;right:58px;z-index:1;display:flex;
+  flex-wrap:wrap;gap:5px 14px;font:11px var(--mono);color:#98a6ba;pointer-events:none;
+  text-shadow:0 1px 3px #000}
+.chart-ohlc b{font-weight:500;color:#d6dfeb}
+.chart-tools{left:var(--tool-left,8px);top:var(--tool-top,8px)}
+.chart-tools .chart-tools-drag{height:26px;min-height:26px;font-size:11px;letter-spacing:2px;cursor:grab;touch-action:none}
+.chart-tools .chart-tools-drag:active{cursor:grabbing}
+.chart-tools .chart-tools-drag:hover{color:var(--ink)}
+.chart-colors{position:relative;color:var(--ink2)}
+.chart-colors summary{cursor:pointer;list-style:none;padding:5px 8px;border:1px solid var(--ln2);border-radius:7px}
+.chart-colors summary:hover{color:var(--ink)}
+.chart-colors[open]{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.chart-colors label{display:inline-flex;align-items:center;gap:3px;font-size:11px}
+.chart-colors input{width:25px;height:22px;padding:0;border:none;background:none;cursor:pointer}
+.portfolio-identity{display:flex;align-items:center;gap:16px;padding:0 0 26px;border-bottom:1px solid var(--ln);margin-bottom:26px}
+.portfolio-avatar{width:58px;height:58px;flex:none;display:grid;place-items:center;border-radius:50%;
+  background:linear-gradient(145deg,#243d6d,#17202f);border:1px solid #4b6185;font-size:25px;color:#e4edfa}
+.portfolio-person{display:grid;gap:4px;min-width:0}
+.portfolio-person h1{font-size:clamp(22px,2.8vw,32px);letter-spacing:-.035em}
+.portfolio-person .mono{font-size:12px;color:var(--ink3)}
+.portfolio-address{margin-left:auto;font-size:12px;color:var(--ink2);white-space:nowrap}
+.portfolio-address:hover{color:var(--ink)}
+.portfolio-loading{padding-top:72px;min-height:65vh}
+.portfolio-loading h1{font-size:28px;margin:12px 0 28px}
+.portfolio-loading p{color:var(--ink2);font-size:14px;margin:-14px 0 24px}
+.portfolio-loading-line{height:16px;width:min(600px,85%);border-radius:999px;background:#172132;margin-top:15px;animation:portfolio-pulse 1.3s ease-in-out infinite alternate}
+.portfolio-loading-line.short{width:min(360px,60%);animation-delay:.2s}
+@keyframes portfolio-pulse{to{opacity:.45}}
+.app .bal{padding-top:26px}
+.app .perf{background:#0c1119;border-color:#223045}
+/* The sign-in page is an overlaid card over the landing hero art. Its legal
+   and wallet custody copy remains in the card, including the devnet warning. */
+.auth{position:relative;display:grid;place-items:center;isolation:isolate;padding:24px;overflow:hidden;
+  background:#070a10}
+.auth-art{position:absolute;inset:-20px;z-index:-2;display:block;min-height:0;border:0;border-radius:0;
+  background:#0b0e15 url('/media/parallel-hero-poster.jpg') center/cover no-repeat;
+  filter:blur(14px) brightness(.38);opacity:.65;pointer-events:none}
+.auth-art>*{display:none}
+.auth::before{content:"";position:absolute;inset:0;z-index:-1;background:rgba(3,6,12,.66);pointer-events:none}
+.auth-side{width:min(100%,500px);flex:none;padding:0;gap:16px}
+.auth-card{max-width:none;flex:none;margin:0;padding:30px;border-radius:22px;border:1px solid #35425b;
+  background:rgba(11,16,26,.94);box-shadow:0 24px 90px #000b;backdrop-filter:blur(24px)}
+.auth-card h1{font-size:clamp(29px,4vw,38px)}
+.auth-card .btn-pri{background:#315092}
+.auth-card .btn-pri:hover{background:#3d60aa}
+.auth .note{background:#111b2b;border-color:#2c4266;color:#cbd8ed}
+@media(max-width:860px){.chart-tools{left:6px;top:6px}.chart-tools .chart-tools-drag{display:none}}
+@media(max-width:820px){.app .atabs{background:#090d14}.market-board-link{margin-left:0}}
+@media(max-width:600px){.auth{padding:20px 14px}.auth-side{padding:0}.auth-card{padding:23px 20px}.portfolio-identity{flex-wrap:wrap}.portfolio-address{margin-left:74px}.chart-ohlc{left:10px;right:8px;top:44px;font-size:9px;gap:3px 7px}}
+@media(prefers-reduced-motion:reduce){.portfolio-loading-line{animation:none}}
+
 :is(a, button, input, select, textarea, summary, [tabindex]):focus-visible{
   outline:2px solid var(--pri-t);
   outline-offset:2px;

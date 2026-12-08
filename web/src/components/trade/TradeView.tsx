@@ -201,6 +201,7 @@ export function TradeView({
       <div className="thead">
         <MarketSelect market={m} />
         <MarketStats market={m} />
+        <Link href="/app/markets" className="market-board-link">All markets ↗</Link>
       </div>
 
       {/* Audit item 23. Said on the screen where a position is taken, not
@@ -260,15 +261,9 @@ export function TradeView({
             t.indexMarket === `USD/${m.c}` && new Date(t.resolvesAt).getTime() > Date.now(),
         )
         .map((t) => (
-          <p
+          <div
             key={t.id}
-            style={{
-              margin: 0,
-              padding: "0 16px 10px",
-              fontSize: 13,
-              color: "var(--ink3)",
-              maxWidth: "80ch",
-            }}
+            className="edge-callout"
           >
             {/* Audit item 30. The threshold page carries the full
                 disclosure, but somebody arriving from one of its side cards
@@ -276,12 +271,13 @@ export function TradeView({
                 is no binary payout has to be on this screen too, not only on
                 the one they left. Nothing opens a position without passing
                 through this ticket. */}
-            <span aria-hidden>↳</span> {t.question}{" "}
-            <b style={{ color: "var(--amb)", fontWeight: 500 }}>
+            <div className="edge-callout-heading"><span className="eyebrow">EDGE · THRESHOLD QUESTION</span><Link href={`/app/threshold/${t.id}`}>Explore question ↗</Link></div>
+            <strong>{t.question}</strong>{" "}
+            <span>
               This ticket opens a leveraged index position, not a yes/no bet: nothing pays out
               on the answer, it will not close itself when the question is judged, and it can
               be liquidated first.
-            </b>{" "}
+            </span>{" "}
             <Link
               href={`/proof/${t.id}`}
               style={{
@@ -291,10 +287,10 @@ export function TradeView({
                 color: "var(--ink2)",
               }}
             >
-              See how it is decided
+              See the resolution method
               <span className="sr-only"> — proof and measurements for this threshold market</span>
             </Link>
-          </p>
+          </div>
         ))}
 
       <div className="tbody">
