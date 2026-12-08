@@ -147,6 +147,61 @@ export function settlementBlocked(risk: {
 export const SETTLEMENT_LOCK_REASON =
   "Settlement is behind its clock, so this market is not accepting new positions yet. Existing positions can still be closed.";
 
+/**
+ * How long to let the gap drain before refusing a trade over it.
+ *
+ * The block is not a state the market sits in; it is the keeper catching up
+ * with itself. Each pass pushes a price, which moves `current_slot` about two
+ * minutes of slots forward, and the asset then accrues ten slots per crank
+ * until it is level again. Measured against the live USD/NGN account every
+ * three seconds for seven minutes on 2026-12-08: two bursts, one per keeper
+ * pass, lasting 15 s and ~23 s, with the gap visibly draining
+ * (584 → 568 → 522 → 478 → 310 → 0). Ten of 101 reads were blocked.
+ *
+ * So a caller that re-reads instead of refusing outright will usually find the
+ * market open a few seconds later. The long wait belongs in the browser, where
+ * it is free and can be shown to the trader — see `lib/settling.ts`. This
+ * budget is deliberately short, because it runs inside a serverless function
+ * with a request timeout, and it only has to cover the gap reopening between
+ * the quote that said yes and the signature a moment later.
+ */
+export const SETTLEMENT_DRAIN_WAIT_MS = 4_000;
+export const SETTLEMENT_DRAIN_POLL_MS = 1_500;
+
+/**
+ * Re-read the market while settlement is behind, up to a bounded wait.
+ *
+ * Returns the newest state it managed to read, blocked or not — the caller
+ * still decides, by the same `settlementBlocked` rule as everybody else. A
+ * failed re-read keeps the previous answer rather than inventing one, and a
+ * market that is not blocked to begin with costs nothing: the loop never runs.
+ */
+export async function awaitSettled<
+  R extends { exposed: boolean; assetSlotLast: bigint; currentSlot: bigint },
+>(
+  first: R,
+  reread: () => Promise<R | null>,
+  deps: {
+    sleep?: (ms: number) => Promise<void>;
+    now?: () => number;
+    waitMs?: number;
+    pollMs?: number;
+  } = {},
+): Promise<R> {
+  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const now = deps.now ?? Date.now;
+  const waitMs = deps.waitMs ?? SETTLEMENT_DRAIN_WAIT_MS;
+  const pollMs = deps.pollMs ?? SETTLEMENT_DRAIN_POLL_MS;
+  const started = now();
+  let latest = first;
+  while (settlementBlocked(latest) && now() - started < waitMs) {
+    await sleep(pollMs);
+    const next = await reread().catch(() => null);
+    if (next) latest = next;
+  }
+  return latest;
+}
+
 export function sizeQForNotional(notionalAtoms: bigint, priceE6: bigint): bigint {
   if (notionalAtoms <= 0n || priceE6 <= 0n) throw new Error("Trade size and price must be positive");
   return (notionalAtoms * POS_SCALE) / priceE6;

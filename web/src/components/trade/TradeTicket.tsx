@@ -8,6 +8,7 @@ import type { MarketView } from "@/lib/live";
 import { useDemo } from "@/lib/store";
 import { useToast } from "@/components/Toast";
 import { usePercolatorTrade, type TradeStage } from "@/lib/usePercolatorTrade";
+import { SETTLING_WAIT_MS, waitForSettlement } from "@/lib/settling";
 import { useChainPortfolio } from "@/lib/useChainPortfolio";
 import { usePreferences, SLIPPAGE_CHOICES } from "@/lib/preferences";
 import { explorerTx, shortSignature } from "@/lib/explorer";
@@ -52,11 +53,14 @@ interface Quote {
   maxNotionalUsdc: number | null;
   tradable: boolean;
   blockedBecause: string | null;
+  /** Set when settlement is the only thing in the way, and so will pass. */
+  settling?: boolean;
   at: string;
 }
 
 const STAGE_WORDS: Record<TradeStage, string> = {
   portfolio: "Opening your position account…",
+  settling: "Market is settling — holding your order…",
   preparing: "Pricing and preparing…",
   wallet: "Signing…",
   recording: "Confirmed. Filing it…",
@@ -92,6 +96,8 @@ export function TradeTicket({
   const [settings, setSettings] = useState(false);
 
   const [stage, setStage] = useState<TradeStage | null>(null);
+  /** When the hold began, so the stage line can count the wait down. */
+  const [settlingSince, setSettlingSince] = useState<number | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   /**
    * The outcome of the last trade: its signature, and whether history has it.
@@ -248,7 +254,11 @@ export function TradeTicket({
       toast(`Not enough tUSDC — you have ${fmt(walletBalance)}`);
       return false;
     }
-    if (quote && !quote.tradable) {
+    // A settlement block is not a refusal, it is a wait: `place` holds the
+    // order and re-asks while the keeper levels the asset with its clock. Any
+    // other reason a quote is untradable needs somebody to fix something, and
+    // waiting on those would only delay telling the trader so.
+    if (quote && !quote.tradable && quote.settling !== true) {
       toast(quote.blockedBecause ?? "This market will not take a position right now");
       return false;
     }
@@ -285,6 +295,25 @@ export function TradeTicket({
       );
       setStage(null);
       return;
+    }
+    /**
+     * Hold the order while the market settles.
+     *
+     * The engine refuses a new position on an exposed asset whose settlement
+     * clock has fallen behind — and on the one market carrying exposure that
+     * happens for fifteen to twenty-five seconds after each keeper pass, while
+     * the asset accrues back up to the clock the pass's own price push moved.
+     * Refusing here would turn a trade the engine accepts moments later into a
+     * failure the trader has to understand. So we wait, visibly, and re-price
+     * on every attempt — the quote that is finally sent is a current one.
+     */
+    if (!priced.tradable && priced.settling === true) {
+      setStage("settling");
+      setSettlingSince(Date.now());
+      priced = await waitForSettlement(priced, askForQuote);
+      setSettlingSince(null);
+      setQuote(priced);
+      setStage("preparing");
     }
     if (!priced.tradable) {
       setFailure(priced.blockedBecause ?? "This market will not take a position right now");
@@ -586,7 +615,10 @@ export function TradeTicket({
 
       {quote && !quote.tradable && quote.blockedBecause && (
         <p className="ticket-blocked" role="status">
-          {quote.blockedBecause}
+          {quote.settling === true
+            ? "This market is settling — the engine is a few seconds behind its own clock. " +
+              "Send the order anyway and we will hold it until it clears. Closing is never held."
+            : quote.blockedBecause}
         </p>
       )}
       {quoteError && !quote && (
@@ -607,6 +639,14 @@ export function TradeTicket({
       {stage !== null && (
         <p className="tx-stage" role="status" aria-live="polite">
           <i className="tx-spin" aria-hidden /> {STAGE_WORDS[stage]}
+          {stage === "settling" && settlingSince !== null && now !== null && (
+            <>
+              {" "}
+              <span className="mono">
+                {Math.max(0, Math.ceil((SETTLING_WAIT_MS - (now - settlingSince)) / 1000))}s
+              </span>
+            </>
+          )}
         </p>
       )}
       {filled && !busy && (
@@ -670,7 +710,7 @@ export function TradeTicket({
           type="button"
           className="btn order-submit"
           onClick={submit}
-          disabled={busy || (quote ? !quote.tradable : market.paused)}
+          disabled={busy || (quote ? !quote.tradable && quote.settling !== true : market.paused)}
           style={{
             background: side === "long" ? "var(--up)" : "var(--dn)",
             color: side === "long" ? "#06150E" : "#fff",
@@ -680,7 +720,7 @@ export function TradeTicket({
             ? "Sign in / Sign up to trade"
             : busy
               ? STAGE_WORDS[stage ?? "preparing"]
-              : market.paused
+              : market.paused && quote?.settling !== true
                 ? "Market paused"
                 : preferences.confirmTrades
                   ? `Review ${side}`

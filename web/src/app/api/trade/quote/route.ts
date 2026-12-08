@@ -129,6 +129,23 @@ export const POST = route("trade/quote", { ceiling: CEILINGS.read }, async ({ re
             : notional > (vault.maxNotionalUsdc ?? 0)
               ? `The largest position this market takes is ${vault.maxNotionalUsdc.toLocaleString()} tUSDC.`
               : null,
+      /**
+       * True when settlement is the *only* thing in the way.
+       *
+       * The distinction matters to the caller: a stale price or an unfunded
+       * liquidity vault needs somebody to fix something, while a settlement
+       * block drains by itself in seconds as the keeper accrues the asset back
+       * up to the clock its own price push moved. The ticket waits on this one
+       * and refuses the others, so it must not have to tell them apart by
+       * matching the sentence above.
+       *
+       * This route deliberately does not wait. It is polled every twelve
+       * seconds and on every keystroke in the margin box, and a request that
+       * blocked for half a minute would make the ticket feel broken while
+       * telling the trader nothing. The waiting, and the saying so, belong in
+       * the browser.
+       */
+      settling: blocked && open.ok && Boolean(vault),
       at: new Date().toISOString(),
     },
     // Short-lived on purpose: this is a price, and the ticket re-asks.

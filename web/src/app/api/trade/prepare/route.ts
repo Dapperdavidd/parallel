@@ -5,6 +5,7 @@ import { openable } from "@/lib/server/freshness";
 import {
   approximateLiquidationPrice,
   assertEnginePriceSane,
+  awaitSettled,
   marketRiskState,
   notionalAtoms,
   SETTLEMENT_LOCK_REASON,
@@ -118,9 +119,24 @@ export const POST = route("trade/prepare", { ceiling: CEILINGS.prepare }, async 
   const marketAccount = await conn.getAccountInfo(marketKey, "confirmed");
   if (!marketAccount) reject("unavailable", "The devnet market account is not readable right now");
 
-  const risk = marketRiskState(marketAccount!.data);
-  // Refused here rather than by the engine: a wallet should never be asked to
-  // sign a transaction the program is certain to reject with 0x15.
+  const first = marketRiskState(marketAccount!.data);
+  /**
+   * Refused here rather than by the engine: a wallet should never be asked to
+   * sign a transaction the program is certain to reject with 0x15.
+   *
+   * But the block drains on its own in seconds — it is the keeper accruing the
+   * asset back up to the clock its own price push moved. The browser does the
+   * patient waiting before it ever gets here (`lib/settling.ts`); this short
+   * re-read covers only the case where the gap reopened between the quote that
+   * said yes and this request a moment later, which would otherwise lose the
+   * trade for a few hundred milliseconds of timing.
+   */
+  const risk = settlementBlocked(first)
+    ? await awaitSettled(first, async () => {
+        const again = await conn.getAccountInfo(marketKey, "confirmed");
+        return again ? marketRiskState(again.data) : null;
+      })
+    : first;
   if (settlementBlocked(risk)) reject("conflict", SETTLEMENT_LOCK_REASON);
   // Fails closed if the engine's price cannot be reconciled with our index —
   // the only check available against a layout change under our feet.

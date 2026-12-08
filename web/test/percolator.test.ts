@@ -1,8 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import {
   approximateLiquidationPrice,
   assertEnginePriceSane,
+  awaitSettled,
   EngineLayoutError,
   marketRiskState,
   notionalAtoms,
@@ -10,6 +12,7 @@ import {
   portfolioState,
   PORTFOLIO_ACCOUNT_LEN,
   settlementBlocked,
+  SETTLEMENT_DRAIN_WAIT_MS,
   sizeQForNotional,
 } from "@/lib/server/percolator";
 import { engineSign, pnlSign, sideOf } from "@/lib/side";
@@ -189,4 +192,90 @@ test("an empty portfolio parses with no legs", () => {
   assert.equal(state.legs.length, 0);
   assert.equal(state.capitalAtoms, 0n);
   assert.equal(state.pnlAtoms, 0n);
+});
+
+/**
+ * `awaitSettled` — the short re-read in `/api/trade/prepare`.
+ *
+ * A settlement block drains in seconds, so refusing a trade on the first read
+ * loses trades the engine accepts moments later. The browser does the patient
+ * waiting (`lib/settling.ts`); this covers the gap reopening between the quote
+ * that said yes and the signature. The clock is injected, so these are instant.
+ */
+
+const flat = { exposed: false, assetSlotLast: 10n, currentSlot: 99n };
+const blockedState = { exposed: true, assetSlotLast: 10n, currentSlot: 99n };
+const settled = { exposed: true, assetSlotLast: 99n, currentSlot: 99n };
+
+function clock() {
+  let t = 0;
+  return { now: () => t, sleep: async (ms: number) => void (t += ms) };
+}
+
+test("a market that is not blocked is not re-read at all", async () => {
+  const c = clock();
+  let reads = 0;
+  const out = await awaitSettled(
+    flat,
+    async () => {
+      reads += 1;
+      return flat;
+    },
+    c,
+  );
+  assert.equal(settlementBlocked(out), false);
+  assert.equal(reads, 0, "the ordinary trade must not pay for this");
+  assert.equal(c.now(), 0);
+});
+
+test("a draining gap is picked up on a later read", async () => {
+  const c = clock();
+  let reads = 0;
+  const out = await awaitSettled(
+    blockedState,
+    async () => {
+      reads += 1;
+      return reads >= 2 ? settled : blockedState;
+    },
+    c,
+  );
+  assert.equal(settlementBlocked(out), false, "the trade should be allowed through");
+  assert.equal(reads, 2);
+});
+
+test("the re-read is bounded, and a block that outlasts it is still a block", async () => {
+  const c = clock();
+  const out = await awaitSettled(blockedState, async () => blockedState, c);
+  assert.equal(settlementBlocked(out), true);
+  assert.ok(
+    c.now() >= SETTLEMENT_DRAIN_WAIT_MS && c.now() < SETTLEMENT_DRAIN_WAIT_MS + 2_000,
+    `waited ${c.now()}ms against a ${SETTLEMENT_DRAIN_WAIT_MS}ms budget`,
+  );
+});
+
+test("an unreadable re-read keeps the last state rather than inventing one", async () => {
+  const c = clock();
+  let reads = 0;
+  const out = await awaitSettled(
+    blockedState,
+    async () => {
+      reads += 1;
+      if (reads === 1) return null;
+      if (reads === 2) throw new Error("rpc");
+      return settled;
+    },
+    c,
+  );
+  assert.equal(settlementBlocked(out), false);
+  assert.ok(reads >= 3, "a null and a throw must both be survivable");
+});
+
+test("prepare refuses only after the re-read, and the engine rule is unchanged", () => {
+  const route = readFileSync("src/app/api/trade/prepare/route.ts", "utf8");
+  assert.match(route, /awaitSettled\(first, async \(\) => \{/, "the re-read is not wired in");
+  assert.match(
+    route,
+    /if \(settlementBlocked\(risk\)\) reject\("conflict", SETTLEMENT_LOCK_REASON\)/,
+    "a market still blocked after the wait must still be refused, never signed for",
+  );
 });

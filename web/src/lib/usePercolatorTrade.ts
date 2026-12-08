@@ -53,6 +53,8 @@ export interface TradeQuote {
  */
 export type TradeStage =
   | "portfolio"
+  /** Holding the order while the engine levels its settlement clock. */
+  | "settling"
   | "preparing"
   | "wallet"
   | "recording"
