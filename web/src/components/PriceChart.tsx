@@ -239,8 +239,8 @@ function transformView(
  * than thinner ones.
  */
 const RIGHT_BARS = 6;
-const TARGET_BARS_WIDE = 110;
-const TARGET_BARS_NARROW = 48;
+const TARGET_BARS_WIDE = 90;
+const TARGET_BARS_NARROW = 36;
 const MIN_READABLE_SPACING = 3.5;
 const MAX_OPENING_SPACING = 14;
 

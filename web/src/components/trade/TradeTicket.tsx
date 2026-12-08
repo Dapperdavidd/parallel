@@ -386,6 +386,12 @@ export function TradeTicket({
 
   return (
     <aside className="ticket">
+      <div className="ls">
+        <button type="button" className={`long${side === "long" ? " on" : ""}`}
+          onClick={() => changeSide("long")} disabled={busy}>Long USD</button>
+        <button type="button" className={`short${side === "short" ? " on" : ""}`}
+          onClick={() => changeSide("short")} disabled={busy}>Short USD</button>
+      </div>
       <div className="order-types" role="tablist" aria-label="Order type">
         <button type="button" className="on" role="tab" aria-selected>
           Market
@@ -462,25 +468,6 @@ export function TradeTicket({
           </div>
         </div>
       )}
-
-      <div className="ls">
-        <button
-          type="button"
-          className={`long${side === "long" ? " on" : ""}`}
-          onClick={() => changeSide("long")}
-          disabled={busy}
-        >
-          Long USD
-        </button>
-        <button
-          type="button"
-          className={`short${side === "short" ? " on" : ""}`}
-          onClick={() => changeSide("short")}
-          disabled={busy}
-        >
-          Short USD
-        </button>
-      </div>
 
       <p className="ticket-thesis">
         {side === "long"

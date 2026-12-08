@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { MARKETS } from "@/lib/mock";
+import { MARKETS, fmt } from "@/lib/mock";
 import { useMarket } from "@/lib/live";
 import { useDemo } from "@/lib/store";
 import { usePreferences } from "@/lib/preferences";
@@ -16,6 +16,7 @@ import {
   type Timeframe,
 } from "@/components/PriceChart";
 import { MarketSelect } from "./MarketSelect";
+import { MarketRail } from "./MarketRail";
 import { MarketStats } from "./MarketStats";
 import { TradesFeed } from "./TradesFeed";
 import { TradeTicket } from "./TradeTicket";
@@ -200,6 +201,22 @@ export function TradeView({
     <div className="tpage">
       <div className="thead">
         <MarketSelect market={m} />
+        <div className="mobile-market-quote" aria-label={`USD/${m.c} market price`}>
+          <div className="mobile-market-price">
+            <span>Street index · {m.c} per USD</span>
+            <strong className="mono">{m.loading || !m.live ? "—" : fmt(m.px, m.dp)}</strong>
+          </div>
+          <div className="mobile-market-metric">
+            <span>24H change</span>
+            <strong className={m.change24hPct === null ? undefined : m.change24hPct >= 0 ? "up" : "down"}>
+              {m.live && m.change24hPct !== null ? `${m.change24hPct >= 0 ? "+" : ""}${m.change24hPct.toFixed(2)}%` : "—"}
+            </strong>
+          </div>
+          <div className="mobile-market-metric">
+            <span>Mark</span>
+            <strong className="mono">{m.mark === null ? "—" : fmt(m.mark, m.dp)}</strong>
+          </div>
+        </div>
         <MarketStats market={m} />
         <Link href="/app/markets" className="market-board-link">All markets ↗</Link>
       </div>
@@ -209,19 +226,10 @@ export function TradeView({
           board. It is a property of the current median rather than of the
           market, so it can appear and go away as sources come and go. */}
       {m.indicativeOnly === true && (
-        <p
-          style={{
-            margin: 0,
-            padding: "0 16px 10px",
-            fontSize: 13,
-            color: "var(--amb)",
-            maxWidth: "80ch",
-          }}
-        >
-          <span aria-hidden>↳</span> Every price behind this index is an advertisement on a
-          P2P board — what someone is asking, not what anyone traded. There is no order book
-          here, so treat the rate as indicative and expect it to move.
-        </p>
+        <details className="market-disclosure">
+          <summary>Indicative P2P quotes <span>How this price is formed ↗</span></summary>
+          <p>Every price behind this index is an advertisement on a P2P board — what someone is asking, not what anyone traded. There is no order book here, so treat the rate as indicative and expect it to move.</p>
+        </details>
       )}
 
       {/* The engine settles an asset only while it carries exposure, so a flat
@@ -230,20 +238,10 @@ export function TradeView({
           true right now and may not be true for the trade after this one. Said
           here because this is where somebody finds out the hard way. */}
       {m.activelySettled === false && (
-        <p
-          style={{
-            margin: 0,
-            padding: "0 16px 10px",
-            fontSize: 13,
-            color: "var(--ink3)",
-            maxWidth: "80ch",
-          }}
-        >
-          <span aria-hidden>↳</span> Nobody holds a position on this market yet, so the engine
-          has not been settling it. Your first trade will go through and may open a settlement
-          gap, and a further trade that increases risk can be refused until the keeper clears
-          it — usually about a minute. Closing a position is never blocked.
-        </p>
+        <details className="market-disclosure">
+          <summary>First trade can open a settlement gap <span>What this means ↗</span></summary>
+          <p>Nobody holds a position on this market yet, so the engine has not been settling it. Your first trade will go through and may open a settlement gap, and a further trade that increases risk can be refused until the keeper clears it — usually about a minute. Closing a position is never blocked.</p>
+        </details>
       )}
 
       {/* A threshold market settling on this index says so here, and links to
@@ -251,7 +249,7 @@ export function TradeView({
           wording stays careful: this terminal trades a leveraged position on
           the index, and the threshold market is a separate question decided
           from the same measurements. */}
-      {thresholdMarkets
+      {params.has("side") && thresholdMarkets
         // Only questions that have not been judged yet. A decided question has
         // nothing to do with a position opened now, and the second market made
         // that visible: the ticket carried a note about a threshold whose
@@ -293,6 +291,8 @@ export function TradeView({
           </div>
         ))}
 
+      <div className="terminal-layout">
+      <MarketRail selected={m.c} />
       <div className="tbody">
         <section className="panel tchart">
           <div className="tf">
@@ -353,9 +353,12 @@ export function TradeView({
             the chart and a five-tab positions panel, which on a 400px screen
             is most of a second scroll away from the price somebody just looked
             at. Grid areas in design.css do the reordering. */}
-        <BottomPanel market={m} />
-        <TradesFeed market={m} />
         <TradeTicket market={m} initialSide={params.get("side") === "short" ? "short" : "long"} />
+        <div className="terminal-activity">
+          <BottomPanel market={m} />
+          <TradesFeed market={m} />
+        </div>
+      </div>
       </div>
     </div>
   );

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { MARKETS, fmt, premium, type Market } from "@/lib/mock";
 import { useDemo } from "@/lib/store";
 
@@ -11,6 +12,7 @@ import { useDemo } from "@/lib/store";
  */
 export function MarketSelect({ market }: { market: Market }) {
   const { setMarket } = useDemo();
+  const router = useRouter();
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
   const ref = useRef<HTMLDivElement>(null);
@@ -48,6 +50,7 @@ export function MarketSelect({ market }: { market: Market }) {
           <path d="m6 9 6 6 6-6" />
         </svg>
       </button>
+      <span className="mobile-market-name">{market.name} · Perpetual</span>
 
       {open && (
         <div className="mdrop on">
@@ -76,6 +79,7 @@ export function MarketSelect({ market }: { market: Market }) {
                 className={`mdrop-row${m.c === market.c ? " on" : ""}`}
                 onClick={() => {
                   setMarket(m.c);
+                  router.push(`/app/trade?m=${m.c}`);
                   setOpen(false);
                   setQ("");
                 }}

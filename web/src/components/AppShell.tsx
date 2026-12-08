@@ -30,10 +30,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       {/* A top-up that failed is the difference between a usable account and
           a balance of zero with no explanation. It used to be swallowed. */}
-      {signedIn && fundingError && (
+      {signedIn && fundingError && (!snapshot || walletBalance <= 0) && (
         <div className="app-banner" role="status">
           <span>
-            Your devnet wallet could not be topped up. {fundingError}
+            Test funding needs attention. {fundingError}
           </span>
           <button type="button" className="closebtn" onClick={retryFunding}>
             Try again
@@ -52,12 +52,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           ))}
         </div>
 
+        <Link href="/app/markets" className="app-market-search" aria-label="Browse markets">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16 16 5 5"/></svg>
+          <span>Search markets</span>
+        </Link>
+
         <span className="grow" />
 
         {ready && signedIn && (
           <button
             type="button"
             className="btn btn-add"
+            aria-label="Get devnet test funds"
             onClick={() => {
               void topUp()
                 .then(async (amount) => {
@@ -70,12 +76,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
               <path d="M12 5v14M5 12h14" />
             </svg>
-            Add money
+            <span>Test funds</span>
           </button>
         )}
 
         <span className="chip hide-sm">Devnet</span>
-        <LocaleMenu />
+        <div className="app-locale"><LocaleMenu /></div>
         <SettingsMenu />
 
         {!ready ? null : signedIn ? (
