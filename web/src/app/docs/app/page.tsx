@@ -35,7 +35,7 @@ export default function AppTourPage() {
 
       <H3>Your wallet</H3>
       <p>
-        When you sign in with an email, a Solana wallet is created for you. There is no
+        When you sign in with Google or email, a Solana wallet is created for you. There is no
         seed phrase to write down and no extension to install. The wallet is yours and you
         can export it whenever you want.
       </p>

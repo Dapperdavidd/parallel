@@ -20,7 +20,7 @@ export default function FaqPage() {
     >
       <H3>Do I need to know crypto?</H3>
       <p>
-        No. Sign in with an email and the wallet is made for you. You never handle a seed
+        No. Sign in with Google or email and the wallet is made for you. You never handle a seed
         phrase or pay a network fee.
       </p>
 

@@ -19,7 +19,7 @@ import {
   useState,
 } from "react";
 import { usePrivy } from "@privy-io/react-auth";
-import { useSignMessage, useWallets } from "@privy-io/react-auth/solana";
+import { useCreateWallet, useSignMessage, useWallets } from "@privy-io/react-auth/solana";
 interface DemoState {
   signedIn: boolean;
   user: string;
@@ -43,7 +43,7 @@ interface Store extends DemoState {
   fundingError: string;
   retryFunding: () => void;
   setMarket: (c: string) => void;
-  signIn: (user?: string) => void;
+  signIn: () => void;
   signOut: () => void;
   /** Request the devnet faucet minimum. Returns the amount added. */
   topUp: () => Promise<number>;
@@ -72,6 +72,7 @@ function toBase64(bytes: Uint8Array): string {
 export function DemoProvider({ children }: { children: React.ReactNode }) {
   const { ready: authReady, authenticated, login, logout, user: privyUser } = usePrivy();
   const { wallets } = useWallets();
+  const { createWallet } = useCreateWallet();
   const { signMessage } = useSignMessage();
   const [s, setS] = useState<DemoState>(INITIAL);
   const [hydrated, setHydrated] = useState(false);
@@ -79,6 +80,21 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
   const [signingIn, setSigningIn] = useState(false);
   const [fundingError, setFundingError] = useState("");
   const walletAddress = wallets[0]?.address ?? "";
+  const walletCreateAttempt = useRef("");
+
+  // Privy's direct Google OAuth flow does not run createOnLogin. Create its
+  // Solana wallet here after authentication; never create another wallet for
+  // a returning account whose linked wallet is still loading in the browser.
+  useEffect(() => {
+    if (!authReady || !authenticated || !privyUser?.google || walletAddress) return;
+    if (privyUser.linkedAccounts.some((account) => account.type === "wallet" && account.chainType === "solana")) return;
+    if (walletCreateAttempt.current === privyUser.id) return;
+    walletCreateAttempt.current = privyUser.id;
+    void createWallet().catch((error: unknown) => {
+      walletCreateAttempt.current = "";
+      setFundingError(error instanceof Error ? `Wallet creation failed: ${error.message}` : "Wallet creation failed. Please reload and try again.");
+    });
+  }, [authReady, authenticated, privyUser, walletAddress, createWallet]);
 
   // Hydrate after mount so the server and first client render match.
   useEffect(() => {
@@ -252,6 +268,7 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
   const ready = hydrated && authReady;
   const displayUser =
     privyUser?.email?.address?.split("@")[0] ??
+    privyUser?.google?.email?.split("@")[0] ??
     (walletAddress ? `${walletAddress.slice(0, 4)}…${walletAddress.slice(-4)}` : "trader");
   const value = useMemo<Store>(
     () => ({

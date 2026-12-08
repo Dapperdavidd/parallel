@@ -10,6 +10,7 @@ import { useDemo } from "@/lib/store";
 import { useChainPortfolio, usdc, type ChainPortfolio } from "@/lib/useChainPortfolio";
 import { usePercolatorTrade } from "@/lib/usePercolatorTrade";
 import { useExportWallet } from "@privy-io/react-auth/solana";
+import { useLinkAccount, usePrivy } from "@privy-io/react-auth";
 import { useToast } from "@/components/Toast";
 import { EquityChart } from "@/components/EquityChart";
 
@@ -85,9 +86,13 @@ type Period = (typeof PERIODS)[number]["key"];
 
 export default function PortfolioPage() {
   const { signedIn, user, walletAddress, ready, topUp, signOut } = useDemo();
+  const toast = useToast();
+  const { user: privyUser } = usePrivy();
+  const { linkGoogle } = useLinkAccount({
+    onError: () => toast("Google could not be linked. Check the account you chose and try again."),
+  });
   const { close } = usePercolatorTrade();
   const { exportWallet } = useExportWallet();
-  const toast = useToast();
   const [exporting, setExporting] = useState(false);
 
   const [copied, setCopied] = useState(false);
@@ -532,6 +537,21 @@ export default function PortfolioPage() {
 
           {tab === "Account" && (
             <div className="pacct">
+              <div className="pexport">
+                <div>
+                  <b>Sign-in methods</b>
+                  <span>
+                    {privyUser?.google
+                      ? "Google is linked to this account. You can use it next time to open this same wallet."
+                      : "Link Google while signed in to use it next time without an email code. Your existing wallet stays with this account."}
+                  </span>
+                </div>
+                {!privyUser?.google && (
+                  <button type="button" className="btn btn-ghost" style={{ height: 38, fontSize: 13 }} onClick={linkGoogle}>
+                    Link Google
+                  </button>
+                )}
+              </div>
               <div className="row">
                 Network<b>Solana devnet</b>
               </div>

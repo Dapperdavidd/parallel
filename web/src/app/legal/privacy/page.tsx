@@ -133,8 +133,8 @@ export default function PrivacyPage() {
       <h2>Who else is involved</h2>
       <ul>
         <li>
-          <b>Privy</b> handles sign-in and holds your wallet key. Your email address goes to them,
-          not to us.
+          <b>Privy</b> handles sign-in and holds your wallet key. Your email address, and the
+          basic Google profile used for Google sign-in if you choose it, go to Privy.
         </li>
         <li>
           <b>Supabase</b> hosts the database described above.

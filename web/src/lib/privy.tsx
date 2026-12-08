@@ -52,7 +52,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       <PrivyProvider
         appId={APP_ID}
         config={{
-          loginMethods: ["email"],
+          loginMethods: ["google", "email"],
           embeddedWallets: {
             solana: { createOnLogin: "users-without-wallets" },
             // Headless signing for the embedded wallet.
@@ -82,7 +82,8 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
           //
           // They were, and they cost two 188 KB fetches of the WalletConnect
           // registry on every app page load, plus the connector bundles — for
-          // a path nothing in this app can reach. Sign-in is email, which
+          // a path nothing in this app can reach. Google and email sign-in
+          // both create an embedded wallet, and
           // creates an embedded wallet, and no screen offers to connect
           // Phantom or anything else.
           //

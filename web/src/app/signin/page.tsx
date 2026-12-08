@@ -3,42 +3,19 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import { useLoginWithOAuth } from "@privy-io/react-auth";
 import { Brand } from "@/components/Brand";
 import { useDemo } from "@/lib/store";
 import { fmt } from "@/lib/mock";
 import { FAUCET_USDC_TARGET } from "@/lib/faucet";
 
-/**
- * One flow for sign-in and sign-up, as the design hand-off specifies: the user
- * does not choose. We look for a wallet linked to the login; if there is none,
- * we make one.
- *
- * Privy owns the verification modal and creates an embedded Solana wallet for
- * a new email. The surrounding screen stays the approved design.
- */
-/**
- * There is one step.
- *
- * This page used to carry a simulated sign-up: a six-digit code screen, a
- * "looking for your wallet" pause, a wallet-created animation and a username
- * picker, plus a `Demo: new user / Returning user` toggle to switch between
- * two scripted outcomes. None of it was reachable — nothing set those states,
- * because the real form hands straight over to Privy, which runs its own
- * email flow and returns here signed in. So the page advertised a journey the
- * product does not have, and a toggle that chose between two fictions.
- *
- * The type is kept rather than removed so that adding a real second step is a
- * deliberate edit.
- */
-type Step = "start";
-
-
 export default function SignInPage() {
   const router = useRouter();
   const { signIn, signedIn, ready, authError } = useDemo();
-
-  const [step] = useState<Step>("start");
-  const [email, setEmail] = useState("");
+  const [googleError, setGoogleError] = useState("");
+  const { initOAuth, state: googleState } = useLoginWithOAuth({
+    onError: () => setGoogleError("Google sign-in did not finish. Please try again or use email."),
+  });
 
   useEffect(() => {
     if (ready && signedIn) {
@@ -94,44 +71,41 @@ export default function SignInPage() {
         </div>
 
         <div className="auth-card">
-          {step === "start" && (
-            <>
               <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
                 <h1>Sign in or sign up</h1>
                 <p>
-                  One email address does both. New here and we create your account and a Solana
-                  wallet to go with it; been here before and we open the wallet already linked to
-                  that address. Email is the only way in — there is no password, and no Google
-                  button despite what an earlier version of the landing page said.
+                  Continue with Google. Parallel creates your devnet Solana wallet in the background
+                  if you are new here. Already have an email-based Parallel wallet? Sign in with
+                  email first, then link Google from Portfolio → Account to keep that wallet.
                 </p>
               </div>
-              <form
+              <div
                 style={{ display: "flex", flexDirection: "column", gap: 12 }}
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  signIn(email);
-                }}
               >
-                <label htmlFor="em">Email</label>
-                <input
-                  className="inp"
-                  id="em"
-                  type="email"
-                  placeholder="you@example.com"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                />
-                <button className="btn btn-pri" style={{ height: 52 }} type="submit">
+                <button
+                  className="btn btn-pri"
+                  style={{ height: 52 }}
+                  type="button"
+                  disabled={googleState.status === "loading"}
+                  onClick={() => {
+                    setGoogleError("");
+                    void initOAuth({ provider: "google" }).catch(() =>
+                      setGoogleError("Google sign-in could not start. Please try again or use email."),
+                    );
+                  }}
+                >
+                  {googleState.status === "loading" ? "Opening Google…" : "Continue with Google"}
+                </button>
+                <button className="btn btn-ghost" style={{ height: 52 }} type="button" onClick={signIn}>
                   Continue with email
                 </button>
-              </form>
-              {authError && (
+              </div>
+              {(authError || googleError) && (
                 <div className="auth-error" role="alert">
                   <b>That did not work</b>
-                  <span>{authError}</span>
+                  <span>{googleError || authError}</span>
                   <button type="button" className="closebtn" onClick={() => signIn()}>
-                    Try again
+                    Try email instead
                   </button>
                 </div>
               )}
@@ -151,7 +125,7 @@ export default function SignInPage() {
                   <path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6" />
                 </svg>
                 <span>
-                  Your Solana wallet is linked to your email. No seed phrase or wallet
+                  Your Solana wallet is linked to your Privy account. No seed phrase or wallet
                   extension needed.
                 </span>
               </div>
@@ -172,8 +146,9 @@ export default function SignInPage() {
 
                   <dt>How you get back in</dt>
                   <dd>
-                    Through this same email. Keep access to it. There is no seed phrase to lose,
-                    which is the point — and it means the email <i>is</i> the recovery path.
+                    Through the sign-in method linked to this account. Keep access to your Google
+                    account or email. You can link Google from Portfolio → Account after signing
+                    in with email, so both methods reach the same wallet.
                   </dd>
 
                   <dt>How you leave</dt>
@@ -201,8 +176,6 @@ export default function SignInPage() {
                   </dd>
                 </dl>
               </details>
-            </>
-          )}
 
         </div>
 
