@@ -17,6 +17,7 @@ import { FAUCET_USDC_TARGET_ATOMS } from "@/lib/faucet";
 import { faucetClaim, recordFaucetClaim } from "@/lib/server/data";
 import { rpcUrl } from "@/lib/server/env";
 import { info } from "@/lib/server/log";
+import { tryChain } from "@/lib/server/chain-read";
 import { CEILINGS, readJson, route } from "@/lib/server/request";
 import { ok, reject } from "@/lib/server/respond";
 import { mintAuthority } from "@/lib/server/signing";
@@ -90,11 +91,20 @@ export const POST = route("faucet", { ceiling: CEILINGS.faucet }, async ({ reque
   const [authority, mint] = await Promise.all([mintAuthority(), collateralMint()]);
   const connection = new Connection(rpcUrl(), "confirmed");
   const ata = getAssociatedTokenAddressSync(mint, wallet);
-  const [lamports, authorityLamports, ataInfo] = await Promise.all([
-    connection.getBalance(wallet, "confirmed"),
-    connection.getBalance(authority.publicKey, "confirmed"),
-    connection.getAccountInfo(ata, "confirmed"),
-  ]);
+  // Reads only, before anything is minted. A dropped one is devnet declining
+  // to answer, not a fault here — and reported as a 500 it sent people to the
+  // schema hint in the journey's output, which was never the cause.
+  const balances = await tryChain(() =>
+    Promise.all([
+      connection.getBalance(wallet, "confirmed"),
+      connection.getBalance(authority.publicKey, "confirmed"),
+      connection.getAccountInfo(ata, "confirmed"),
+    ]),
+  );
+  if (!balances) {
+    reject("unavailable", "Devnet did not answer, so nothing was sent. Try again in a moment");
+  }
+  const [lamports, authorityLamports, ataInfo] = balances!;
 
   const targetLamports = Math.round(TARGET_SOL * 1e9);
   const solNeeded = Math.max(0, targetLamports - lamports);

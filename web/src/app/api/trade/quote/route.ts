@@ -11,6 +11,7 @@ import {
   settlementBlocked,
   sizeQForNotional,
 } from "@/lib/server/percolator";
+import { readAccount } from "@/lib/server/chain-read";
 import { CEILINGS, readJson, route } from "@/lib/server/request";
 import { ok, reject } from "@/lib/server/respond";
 import { integer, number, oneOf, shape, text } from "@/lib/server/validate";
@@ -58,7 +59,7 @@ export const POST = route("trade/quote", { ceiling: CEILINGS.read }, async ({ re
   const open = openable(tick!);
 
   const conn = new Connection(rpcUrl(), "confirmed");
-  const account = await conn.getAccountInfo(new PublicKey(market!.market), "confirmed");
+  const account = await readAccount(conn, new PublicKey(market!.market));
   if (!account) reject("unavailable", "The devnet market account is not readable right now");
 
   const risk = marketRiskState(account!.data);

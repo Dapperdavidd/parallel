@@ -1,6 +1,7 @@
 import { Connection, PublicKey } from "@solana/web3.js";
 import { listMarkets, registryMeta } from "@/lib/server/data";
 import { rpcUrl } from "@/lib/server/env";
+import { tryChain } from "@/lib/server/chain-read";
 import { CEILINGS, route } from "@/lib/server/request";
 import { ok, reject } from "@/lib/server/respond";
 import { address, query } from "@/lib/server/validate";
@@ -44,17 +45,29 @@ export const GET = route("portfolio", { ceiling: CEILINGS.read }, async ({ url }
 
     const conn = new Connection(rpcUrl(), "confirmed");
     const mint = new PublicKey(meta!.collateralMint!);
-    const [slot, accounts, tokenAccounts] = await Promise.all([
-      conn.getSlot("confirmed"),
-      conn.getProgramAccounts(PERCOLATOR_PROGRAM_ID, {
-        commitment: "confirmed",
-        filters: [
-          { dataSize: PORTFOLIO_ACCOUNT_LEN },
-          { memcmp: { offset: PORTFOLIO_OWNER_OFF, bytes: wallet.toBase58() } },
-        ],
-      }),
-      conn.getTokenAccountsByOwner(wallet, { mint }, "confirmed"),
-    ]);
+    /**
+     * One dropped leg of this read used to escape as a 500 — "Something failed
+     * on our side", to somebody whose positions were fine and whose devnet
+     * connection had hiccuped. Measured once at 53 seconds before it threw.
+     * A read we could not make is `unavailable`, and the words say so.
+     */
+    const chain = await tryChain(() =>
+      Promise.all([
+        conn.getSlot("confirmed"),
+        conn.getProgramAccounts(PERCOLATOR_PROGRAM_ID, {
+          commitment: "confirmed",
+          filters: [
+            { dataSize: PORTFOLIO_ACCOUNT_LEN },
+            { memcmp: { offset: PORTFOLIO_OWNER_OFF, bytes: wallet.toBase58() } },
+          ],
+        }),
+        conn.getTokenAccountsByOwner(wallet, { mint }, "confirmed"),
+      ]),
+    );
+    if (!chain) {
+      reject("unavailable", "Devnet did not answer, so we could not read your positions");
+    }
+    const [slot, accounts, tokenAccounts] = chain!;
 
     const marketByAddress = new Map(markets.map((market) => [market.market, market]));
     const parsed = accounts.map(({ pubkey, account }) => ({

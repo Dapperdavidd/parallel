@@ -13,6 +13,7 @@ import {
   sizeQForNotional,
   tradeNoCpi,
 } from "@/lib/server/percolator";
+import { readAccount, readBlockhash } from "@/lib/server/chain-read";
 import { issueQuote, QUOTE_TTL_MS } from "@/lib/server/quotes";
 import { CEILINGS, readJson, route } from "@/lib/server/request";
 import { ok, reject } from "@/lib/server/respond";
@@ -116,7 +117,7 @@ export const POST = route("trade/prepare", { ceiling: CEILINGS.prepare }, async 
 
   const conn = new Connection(rpcUrl(), "confirmed");
   const marketKey = new PublicKey(market!.market);
-  const marketAccount = await conn.getAccountInfo(marketKey, "confirmed");
+  const marketAccount = await readAccount(conn, marketKey);
   if (!marketAccount) reject("unavailable", "The devnet market account is not readable right now");
 
   const first = marketRiskState(marketAccount!.data);
@@ -133,7 +134,7 @@ export const POST = route("trade/prepare", { ceiling: CEILINGS.prepare }, async 
    */
   const risk = settlementBlocked(first)
     ? await awaitSettled(first, async () => {
-        const again = await conn.getAccountInfo(marketKey, "confirmed");
+        const again = await readAccount(conn, marketKey);
         return again ? marketRiskState(again.data) : null;
       })
     : first;
@@ -212,7 +213,11 @@ export const POST = route("trade/prepare", { ceiling: CEILINGS.prepare }, async 
     }),
   );
   transaction.feePayer = input.wallet;
-  transaction.recentBlockhash = (await conn.getLatestBlockhash("confirmed")).blockhash;
+  // A blockhash devnet never sent is not a fault of ours, and a 500 saying so
+  // sends the trader to support over a dropped request. Nothing is signed yet.
+  const blockhash = await readBlockhash(conn);
+  if (!blockhash) reject("unavailable", "Devnet did not answer in time, so nothing was prepared");
+  transaction.recentBlockhash = blockhash!;
   await authoritySign({
     authority: market!.currency,
     expected: vault.authority,

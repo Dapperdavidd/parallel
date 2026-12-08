@@ -9,6 +9,7 @@ import {
   portfolioState,
   tradeNoCpi,
 } from "@/lib/server/percolator";
+import { readAccount, readBlockhash } from "@/lib/server/chain-read";
 import { issueQuote, QUOTE_TTL_MS } from "@/lib/server/quotes";
 import { CEILINGS, readJson, route } from "@/lib/server/request";
 import { ok, reject } from "@/lib/server/respond";
@@ -52,8 +53,8 @@ export const POST = route(
     const conn = new Connection(rpcUrl(), "confirmed");
     const marketKey = new PublicKey(market!.market);
     const [marketAccount, portfolioAccount, tick] = await Promise.all([
-      conn.getAccountInfo(marketKey, "confirmed"),
-      conn.getAccountInfo(input.portfolio, "confirmed"),
+      readAccount(conn, marketKey),
+      readAccount(conn, input.portfolio),
       latestTick(market!.id),
     ]);
     if (!marketAccount || !portfolioAccount) {
@@ -105,7 +106,14 @@ export const POST = route(
       }),
     );
     transaction.feePayer = input.wallet;
-    transaction.recentBlockhash = (await conn.getLatestBlockhash("confirmed")).blockhash;
+    // Same as the open path: devnet dropping a read is a 503 with words that
+    // are true, not a 500 that says this application broke. Closing is the
+    // path that must never look like our fault — see the note at the top.
+    const blockhash = await readBlockhash(conn);
+    if (!blockhash) {
+      reject("unavailable", "Devnet did not answer in time, so nothing was prepared");
+    }
+    transaction.recentBlockhash = blockhash!;
     await authoritySign({ authority: market!.currency, expected: vault.authority, transaction });
 
     const notionalUsdc = Number(notionalAtoms(closeSizeQ, risk.effectivePriceE6)) / 1e6;
