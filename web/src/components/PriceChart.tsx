@@ -535,12 +535,29 @@ export function PriceChart({
     async (forKey: string, silent: boolean): Promise<void> => {
       const [code, tf] = forKey.split("|") as [string, string];
       try {
-        const res = await fetch(
-          `/api/candles?market=${encodeURIComponent(`USD/${code}`)}&tf=${tf}`,
-          { cache: "no-store" },
-        );
-        if (!res.ok) throw new Error(`the chart service answered ${res.status}`);
-        const body = (await res.json()) as ChartFeed;
+        let body: ChartFeed | null = null;
+        // A stalled network request must not leave the terminal saying Loading
+        // forever. Retry the first load once; background polls remain single
+        // requests and keep the last successful series if they fail.
+        for (let attempt = 0; attempt < (silent ? 1 : 2); attempt += 1) {
+          const controller = new AbortController();
+          const timer = window.setTimeout(() => controller.abort(), 12_000);
+          try {
+            const res = await fetch(
+              `/api/candles?market=${encodeURIComponent(`USD/${code}`)}&tf=${tf}`,
+              { cache: "no-store", signal: controller.signal },
+            );
+            if (!res.ok) throw new Error(`the chart service answered ${res.status}`);
+            body = (await res.json()) as ChartFeed;
+            break;
+          } catch (error) {
+            if (keyRef.current !== forKey) return;
+            if (attempt === (silent ? 0 : 1)) throw error;
+          } finally {
+            window.clearTimeout(timer);
+          }
+        }
+        if (!body) throw new Error("the chart returned no data");
         // Arrived for a market or timeframe that is no longer on screen.
         if (keyRef.current !== forKey) return;
         setState({ status: "ready", key: forKey, feed: body });
@@ -553,7 +570,9 @@ export function PriceChart({
         setState({
           status: "error",
           key: forKey,
-          message: error instanceof Error ? error.message : "the chart could not be loaded",
+          message: error instanceof Error && error.name === "AbortError"
+            ? "The chart request timed out. Try again."
+            : error instanceof Error ? error.message : "the chart could not be loaded",
         });
       }
     },

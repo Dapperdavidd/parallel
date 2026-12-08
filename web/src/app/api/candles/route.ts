@@ -175,7 +175,9 @@ export const GET = route("candles", { ceiling: CEILINGS.read, sameOrigin: false 
   const coverage = subHourWindow
     ? {
         measured: completed.length,
-        possible: Math.max(1, Math.round(subHourWindow / (minutes * 60_000))),
+        // A rolling window intersects both its first and last time buckets.
+        // A 12-hour 5m window therefore spans 145 buckets, not 144.
+        possible: Math.max(completed.length, Math.round(subHourWindow / (minutes * 60_000)) + 1),
         singleTick: completed.filter((c) => c.high === c.low).length,
       }
     : null;

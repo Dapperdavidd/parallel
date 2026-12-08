@@ -165,7 +165,7 @@ export function TradeView({
     return (
       `${c.measured} of ${c.possible} ${tf} periods hold a measurement` +
       (flat >= 25 ? ` · ${flat}% rest on one reading, so they have no high-low range` : "") +
-      " · unmeasured periods are absent, not carried forward"
+      (c.measured < c.possible ? " · unmeasured periods are absent, not carried forward" : "")
     );
   })();
 
@@ -339,6 +339,7 @@ export function TradeView({
           </div>
 
           <PriceChart
+            key={`${m.c}|${tf}`}
             market={m}
             timeframe={tf}
             indicators={indicators}
